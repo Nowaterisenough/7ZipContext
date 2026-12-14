@@ -795,6 +795,10 @@ bool ArchiveController::start(Operation operation, int selected) {
                             }
                         }
                     }
+                    if (task.success && result.extraction && resolved.verified) task.matchedPassword = resolved.password;
+                    if (!task.success && resolved.state == ArchivePasswordResult::State::NoMatch) {
+                        task.failureReason = resolved.attempts ? QStringLiteral("密码未匹配") : QStringLiteral("需要密码");
+                    }
                     if (!task.success && task.failureReason.isEmpty()) task.failureReason = task.detail;
                     if (result.extraction && nested) task.detail.prepend(QStringLiteral("第 %1 层 · ").arg(job.depth));
                     core.CloseArchive();

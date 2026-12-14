@@ -276,11 +276,15 @@ private slots:
         QCOMPARE(controller.passwordAttempt(), 1);
         QCOMPARE(Read(controller.extractDestination + "/first/payload.txt"), Read(temporary.filePath("payload.txt")));
         QCOMPARE(Read(controller.extractDestination + "/second/payload.txt"), Read(temporary.filePath("payload.txt")));
-        for (const auto& task : controller.tasks) QVERIFY(!task.detail.contains(password));
+        for (const auto& task : controller.tasks) {
+            QVERIFY(!task.detail.contains(password));
+            QCOMPARE(task.matchedPassword, task.success ? password : QString{});
+        }
         for (const auto& status : statuses) QVERIFY(!status[0].toString().contains(password));
         controller.clear(false); controller.addPaths({first}, false);
         QVERIFY(controller.start(ArchiveController::Operation::Test));
         QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 20000); QCOMPARE(controller.passwordAttempt(), 1);
+        QVERIFY(controller.tasks.last().matchedPassword.isEmpty());
         const auto id = controller.passwordLibrary().lists().last().id;
         QVERIFY(controller.setPasswordListEnabled(id, false));
         controller.extractDestination = temporary.filePath("disabled-output");

@@ -191,8 +191,19 @@ public:
         QRect title;
         if (controller_) {
             title = option.rect.adjusted(13, 0, -97, 0);
-            if (index.data(RunningTask).toBool() && index.row() < controller_->taskCount())
+            if (index.data(RunningTask).toBool() && index.row() < controller_->taskCount()) {
                 paintProgress(*painter, option.rect, title, controller_->taskAt(index.row()));
+            } else {
+                const auto result = index.data(Detail).toString();
+                if (!result.isEmpty()) {
+                    painter->setFont(desktop::type::Detail());
+                    painter->setPen(ink == QColor(theme::Success) ? QColor(theme::Text) : ink);
+                    const int width = std::min(360, title.width() * 45 / 100);
+                    const auto text = painter->fontMetrics().elidedText(result, Qt::ElideRight, width);
+                    painter->drawText(title, Qt::AlignRight | Qt::AlignVCenter | Qt::TextSingleLine, text);
+                    title.setRight(title.right() - painter->fontMetrics().horizontalAdvance(text) - 12);
+                }
+            }
             const QRectF badge(option.rect.right() - 85, option.rect.center().y() - 11, 74, 23);
             auto tint = ink;
             tint.setAlpha(ink == QColor(theme::Error) ? 42 : 22);
@@ -1039,15 +1050,23 @@ void ArchiveWindow::refreshTasks(const QSet<int>& rows) {
         if (rows.isEmpty() && !tasksPending_ && row < oldCount) return;
         const auto label = ResultLabel(task);
         const auto& detail = task.failureReason.isEmpty() ? task.detail : task.failureReason;
+        QString result;
+        if (task.succeeded() && !task.matchedPassword.isEmpty()) {
+            result = QStringLiteral("密码  ") + task.matchedPassword;
+        } else if (task.failed() || task.stage == ArchiveTask::Stage::InnerFailed) {
+            result = detail.isEmpty() ? QStringLiteral("未知错误") : detail;
+        }
         QString name = task.name;
         if (task.depth > 1 && !task.rootInput.isEmpty()) name.prepend(QFileInfo(task.rootInput).fileName() + QStringLiteral("  ›  "));
         item->setText(name);
+        item->setData(Detail, result);
         item->setData(Badge, label.text);
         item->setData(Ink, label.color);
         item->setData(Path, task.output);
         item->setData(RunningTask, task.stage == ArchiveTask::Stage::Running);
         item->setData(Qt::AccessibleDescriptionRole, label.text + ' ' + detail);
         QStringList info{task.input.isEmpty() ? task.name : task.input, label.text, task.detail, task.output};
+        if (task.succeeded() && !result.isEmpty()) info.insert(2, result);
         if (!task.failureReason.isEmpty() && !task.detail.contains(task.failureReason)) info.insert(2, task.failureReason);
         if (task.depth > 1) info.prepend(task.rootInput);
         info.removeAll(QString{});

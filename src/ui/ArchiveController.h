@@ -28,6 +28,7 @@ struct ArchiveTask {
     QString action;
     Stage stage = Stage::Finished;
     QString failureReason;
+    QString matchedPassword; // Session UI only. Keep task details and exported reports free of passwords.
     std::shared_ptr<ExtractionProgress> meter;
     bool failed() const { return stage == Stage::Finished && !success; }
     bool succeeded() const { return stage == Stage::Extracted || (stage == Stage::Finished && success); }
