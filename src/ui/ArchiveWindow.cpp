@@ -6,6 +6,7 @@
 #include "theme/layout_metrics.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
@@ -453,7 +454,7 @@ QWidget* ArchiveWindow::makeInputPage(bool compress) {
     if (compact_) {
         layout->setSpacing(8);
         layout->addWidget(start);
-        if (!compress) layout->addWidget(makeQuickPassword());
+        if (!compress) layout->addWidget(makePasswordEntry(true));
         addQueue(layout, compress);
     } else {
         auto* content = new QWidget;
@@ -470,7 +471,7 @@ QWidget* ArchiveWindow::makeInputPage(bool compress) {
         layout->addWidget(content, 1);
         layout->addStretch();
         addQueue(files, compress);
-        if (!compress) options->addWidget(makeQuickPassword());
+        if (!compress) options->addWidget(makePasswordEntry(true));
     }
     auto* card = compress ? makeCompressOptions() : makeExtractOptions();
     editable_ << card;
@@ -555,25 +556,71 @@ void ArchiveWindow::addQueue(QVBoxLayout* layout, bool sources) {
     });
 }
 
-QWidget* ArchiveWindow::makeQuickPassword() {
-    auto* quickPassword = new QWidget;
-    auto* quickLayout = new QHBoxLayout(quickPassword); quickLayout->setContentsMargins(0, 0, 0, 0); quickLayout->setSpacing(8);
-    auto* savedPassword = Edit("quickPassword", QStringLiteral("输入常用密码，回车添加")); savedPassword->setMaxLength(1024);
-    auto* addPassword = Button(QStringLiteral("添加密码"), "quickAddPassword");
-    addPassword->setEnabled(false);
-    connect(savedPassword, &QLineEdit::textChanged, addPassword, [addPassword](const QString& text) {
-        addPassword->setEnabled(!text.isEmpty());
-    });
-    auto* passwords = Button(QStringLiteral("密码列表"), "openPasswordLists");
-    quickLayout->addWidget(savedPassword, 1); quickLayout->addWidget(addPassword); quickLayout->addWidget(passwords);
-    editable_ << quickPassword;
-    connect(passwords, &QPushButton::clicked, this, [this] { navigate(QStringLiteral("passwords")); });
-    const auto savePassword = [this, savedPassword] {
-        if (controller_.addPasswords(savedPassword->text())) { savedPassword->clear(); savedPassword->setFocus(); }
+QWidget* ArchiveWindow::makePasswordEntry(bool home) {
+    auto* entry = new QWidget;
+    auto* row = new QHBoxLayout(entry);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    const auto hint = QStringLiteral("常用密码，回车保存");
+    auto* input = Edit(home ? "quickPassword" : "passwordInput", hint);
+    input->setMaxLength(8 * 1024 * 1024);
+    input->setToolTip(QStringLiteral("可以一次粘贴多行，每行一个密码，回车保存到密码库"));
+    auto* save = Button(QStringLiteral("粘贴并保存"), home ? "quickAddPassword" : "addPasswords", !home);
+    save->ensurePolished();
+    save->setMinimumWidth(save->sizeHint().width());
+    row->addWidget(input, 1);
+    row->addWidget(save);
+    if (home) {
+        auto* library = Button(QStringLiteral("密码库"), "openPasswordLists");
+        row->addWidget(library);
+        connect(library, &QPushButton::clicked, this, [this] { navigate(QStringLiteral("passwords")); });
+    } else {
+        auto* import = Button(QStringLiteral("导入文件…"), "importPasswords");
+        import->setToolTip(QStringLiteral("每行一个密码，支持 UTF-8、UTF-16 和 GB18030"));
+        row->addWidget(import);
+        connect(import, &QPushButton::clicked, this, &ArchiveWindow::importPasswords);
+    }
+    editable_ << entry;
+    auto* feedback = new QTimer(entry);
+    feedback->setSingleShot(true);
+    connect(feedback, &QTimer::timeout, input, [input, hint] { input->setPlaceholderText(hint); });
+    const auto updateAction = [input, save, hint, feedback](const QString& text) {
+        feedback->stop();
+        input->setPlaceholderText(hint);
+        save->setText(text.isEmpty() ? QStringLiteral("粘贴并保存") : QStringLiteral("保存密码"));
+        save->setAccessibleName(save->text());
+        save->setToolTip(text.isEmpty() ? QStringLiteral("将剪贴板中的密码直接存入密码库，每行一个") : QStringLiteral("保存到密码库（回车）"));
     };
-    connect(addPassword, &QPushButton::clicked, this, savePassword);
-    connect(savedPassword, &QLineEdit::returnPressed, addPassword, &QPushButton::click);
-    return quickPassword;
+    connect(input, &QLineEdit::textChanged, entry, updateAction);
+    updateAction({});
+    connect(save, &QPushButton::clicked, entry, [this, home, input, feedback] {
+        if (controller_.busy()) return;
+        const auto text = input->text().isEmpty() ? QApplication::clipboard()->text() : input->text();
+        input->setFocus();
+        if (text.isEmpty()) {
+            input->setPlaceholderText(QStringLiteral("剪贴板中没有文本"));
+            feedback->start(2200);
+            return;
+        }
+        QString last;
+        if (!controller_.addPasswords(text, home ? nullptr : &last)) return;
+        input->clear();
+        const auto suffix = home && !controller_.autoPasswords ? QStringLiteral(" · 自动尝试已关闭") : QString{};
+        input->setPlaceholderText(controller_.status() + suffix);
+        feedback->start(2500);
+        if (!home) {
+            const auto matches = passwordLists_->findItems(last, Qt::MatchExactly);
+            if (!matches.isEmpty()) {
+                if (matches.first()->isHidden()) shell_->search->clear();
+                passwordLists_->setCurrentItem(matches.first());
+                passwordLists_->scrollToItem(matches.first());
+            }
+        }
+    });
+    connect(input, &QLineEdit::returnPressed, entry, [input, save] {
+        if (!input->text().isEmpty()) save->click();
+    });
+    return entry;
 }
 
 QWidget* ArchiveWindow::makeExtractOptions() {
@@ -581,8 +628,16 @@ QWidget* ArchiveWindow::makeExtractOptions() {
     extractDestination_ = Edit("extractDestination", QStringLiteral("当前目录（源文件所在目录）"));
     auto* browse = Button(QStringLiteral("选择…"), "browseExtraction");
     Row(card, QStringLiteral("保存位置"), {}, WithBrowse(extractDestination_, browse));
-    extractPassword_ = Edit("extractPassword", QStringLiteral("输入密码（可选）"), true);
-    Row(card, QStringLiteral("本次密码"), {}, extractPassword_);
+    extractPassword_ = Edit("extractPassword", QStringLiteral("输入密码（可选）"));
+    extractPassword_->setMaxLength(1024);
+    saveCurrentPassword_ = Button(QStringLiteral("存入密码库"), "saveCurrentPassword");
+    saveCurrentPassword_->ensurePolished();
+    saveCurrentPassword_->setMinimumWidth(saveCurrentPassword_->sizeHint().width());
+    saveCurrentPassword_->setToolTip(QStringLiteral("保存到密码库，继续优先用于本次解压"));
+    Row(card, QStringLiteral("本次密码"), {}, WithBrowse(extractPassword_, saveCurrentPassword_));
+    connect(saveCurrentPassword_, &QPushButton::clicked, this, [this] {
+        if (!extractPassword_->text().isEmpty()) controller_.addPasswords(extractPassword_->text());
+    });
     organizeMedia_ = Segments("organizeMedia", {QStringLiteral("关闭"), QStringLiteral("开启")});
     organizeMedia_->setToolTip(QStringLiteral("每组压缩包解压成功后，将视频和图片直接放在独立子文件夹中，再删除其他解压文件。无媒体、失败或取消时保留内容；原始压缩包和已有文件保留。"));
     Row(card, QStringLiteral("仅保留视频和图片"), QStringLiteral("开启后使用独立目录并解压内层，整理成功后删除其他解压文件"), organizeMedia_);
@@ -716,11 +771,7 @@ QWidget* ArchiveWindow::makeTasksPage() {
 
 QWidget* ArchiveWindow::makePasswordsPage() {
     QVBoxLayout* layout; auto* page = Page(layout, "passwordsPage");
-    auto* toolbar = new QHBoxLayout; toolbar->setSpacing(8);
-    auto* input = Edit("passwordInput", QStringLiteral("输入密码，回车添加")); input->setMaxLength(1024);
-    auto* add = Button(QStringLiteral("添加"), "addPasswords", true);
-    auto* import = Button(QStringLiteral("导入文件…"), "importPasswords");
-    toolbar->addWidget(input, 1); toolbar->addWidget(add); toolbar->addWidget(import); layout->addLayout(toolbar);
+    layout->addWidget(makePasswordEntry(false));
     passwordSummary_ = Label({}, true); passwordSummary_->setObjectName(QStringLiteral("passwordSummary"));
     layout->addWidget(passwordSummary_);
     passwordError_ = Label({}); passwordError_->setWordWrap(true); passwordError_->setStyleSheet(QStringLiteral("color: #f08078;"));
@@ -751,14 +802,7 @@ QWidget* ArchiveWindow::makePasswordsPage() {
     Row(options, QStringLiteral("自动尝试密码"), {}, autoPasswords_, true);
     autoPasswords_->setToolTip(QStringLiteral("解压和检测时尝试列表中勾选的密码，本次密码优先"));
     layout->addWidget(options); layout->addStretch();
-    import->setToolTip(QStringLiteral("每行一个密码，支持 UTF-8、UTF-16 和 GB18030"));
-    editable_ << input << import << add << options << passwordLists_;
-    const auto save = [this, input] {
-        if (controller_.addPasswords(input->text())) { input->clear(); input->setFocus(); }
-    };
-    connect(add, &QPushButton::clicked, this, save);
-    connect(input, &QLineEdit::returnPressed, this, save);
-    connect(import, &QPushButton::clicked, this, &ArchiveWindow::importPasswords);
+    editable_ << options << passwordLists_;
     connect(editPassword_, &QPushButton::clicked, this, [this] {
         if (!controller_.busy() && passwordLists_->currentItem()) passwordLists_->editItem(passwordLists_->currentItem());
     });
@@ -783,6 +827,14 @@ QWidget* ArchiveWindow::makePasswordsPage() {
     return page;
 }
 
+void ArchiveWindow::syncCurrentPassword() {
+    const auto current = extractPassword_->text();
+    const bool saved = !current.isEmpty() && controller_.passwordLibrary().enabledPasswords().contains(current);
+    saveCurrentPassword_->setEnabled(!current.isEmpty() && !saved);
+    saveCurrentPassword_->setText(saved ? QStringLiteral("已保存") : QStringLiteral("存入密码库"));
+    saveCurrentPassword_->setAccessibleName(saveCurrentPassword_->text());
+}
+
 void ArchiveWindow::syncPasswordActions() {
     const auto selected = passwordLists_->selectedItems();
     const bool idle = !controller_.busy();
@@ -791,6 +843,7 @@ void ArchiveWindow::syncPasswordActions() {
 }
 
 void ArchiveWindow::refreshPasswords() {
+    syncCurrentPassword();
     const auto selectedValue = passwordLists_->currentItem() ? passwordLists_->currentItem()->text() : QString{};
     const int previousRow = passwordLists_->currentRow();
     const QSignalBlocker blocker(passwordLists_); passwordLists_->clear();
@@ -1050,7 +1103,8 @@ void ArchiveWindow::syncOptions() {
     extractMode_->setToolTip(controller_.organizeMedia ? QStringLiteral("媒体整理使用独立目录") : QStringLiteral("已有文件不会覆盖"));
     autoNested_->setToolTip(controller_.organizeMedia ? QStringLiteral("媒体整理会解压所有内层压缩包")
         : QStringLiteral("逐层解压，成功后清理中间包；原始压缩包保留"));
-    extractPassword_->setPlaceholderText(controller_.autoPasswords ? QStringLiteral("留空自动尝试已保存密码") : QStringLiteral("输入密码（可选）"));
+    extractPassword_->setPlaceholderText(controller_.autoPasswords ? QStringLiteral("留空自动尝试密码库") : QStringLiteral("仅用于本次解压"));
+    syncCurrentPassword();
     extractPassword_->setToolTip(controller_.autoPasswords ? QStringLiteral("手动输入的密码优先") : QString{});
     syncQueueActions();
 }

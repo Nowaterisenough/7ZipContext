@@ -3,6 +3,7 @@
 #include "ui/theme/segmented_tabs.h"
 #include "ui/theme/typography.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -504,6 +505,35 @@ private slots:
         }
         QString error; PasswordLibrary saved(temp.filePath("library.dat")); QVERIFY(saved.load(error));
         QCOMPARE(saved.enabledPasswords(), QStringList({"  quick-secret  "}));
+    }
+    void pastePasswordsAndSaveTemporaryPasswordExplicitly() {
+        if (QGuiApplication::platformName() != "offscreen") QSKIP("Requires an isolated clipboard");
+        QTemporaryDir temp;
+        ArchiveController controller(nullptr, temp.filePath("library.dat"));
+        controller.hideOnBlur = false;
+        ArchiveWindow popup(controller, true);
+        popup.resize(440, 620);
+        popup.show();
+        auto* input = popup.findChild<QLineEdit*>("quickPassword");
+        auto* queue = popup.findChild<QFrame*>("archiveDropZone");
+        QCoreApplication::processEvents();
+        const auto bounds = queue->geometry();
+        QApplication::clipboard()->setText("one\r\n  Two  \none\n");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(controller.passwordLibrary().enabledPasswords().isEmpty());
+        popup.findChild<QPushButton*>("quickAddPassword")->click();
+        QCoreApplication::processEvents();
+        QCOMPARE(controller.passwordLibrary().enabledPasswords(), QStringList({"one", "  Two  "}));
+        QCOMPARE(queue->geometry(), bounds);
+        auto* once = popup.findChild<QLineEdit*>("extractPassword");
+        QTest::keyClicks(once, "just-this-time");
+        QCOMPARE(controller.extractPassword, QStringLiteral("just-this-time"));
+        QCOMPARE(controller.passwordLibrary().enabledPasswords().size(), 2);
+        auto* save = popup.findChild<QPushButton*>("saveCurrentPassword");
+        save->click();
+        QVERIFY(controller.passwordLibrary().enabledPasswords().contains("just-this-time"));
+        QCOMPARE(controller.extractPassword, QStringLiteral("just-this-time"));
+        QVERIFY(!save->isEnabled());
     }
     void compactExtractionActionIsVisibleAtTheTop() {
         QTemporaryDir temp; ArchiveController controller(nullptr, temp.filePath("library.dat")); controller.rememberGeometry = false;

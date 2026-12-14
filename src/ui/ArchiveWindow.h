@@ -44,7 +44,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 private:
     QWidget* makeInputPage(bool compress);
-    QWidget* makeQuickPassword();
+    QWidget* makePasswordEntry(bool home);
     QWidget* makeExtractOptions();
     QWidget* makeCompressOptions();
     QWidget* makeTasksPage();
@@ -72,6 +72,7 @@ private:
     void importPasswords();
     void removeSelectedPasswords();
     void syncPasswordActions();
+    void syncCurrentPassword();
     void syncUpdates();
 
     ArchiveController& controller_;
@@ -98,6 +99,7 @@ private:
     QListWidget* passwordLists_ = nullptr;
     QStackedWidget* passwordQueue_ = nullptr;
     QLabel *passwordSummary_ = nullptr, *passwordError_ = nullptr;
+    QPushButton* saveCurrentPassword_ = nullptr;
     QPushButton *editPassword_ = nullptr, *removePassword_ = nullptr;
     desktop::SegmentedTabBar* autoPasswords_ = nullptr;
     desktop::SegmentedTabBar* organizeMedia_ = nullptr;

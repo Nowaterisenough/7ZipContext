@@ -200,13 +200,17 @@ bool ArchiveController::removePasswordList(const QString& id) {
     setStatus(QStringLiteral("密码单已移除，原始导入文件未更改")); return true;
 }
 
-bool ArchiveController::addPasswords(const QString& text) {
+bool ArchiveController::addPasswords(const QString& text, QString* lastValue) {
     if (busy()) { setStatus(QStringLiteral("任务结束后可添加密码")); return false; }
     QStringList values; QString error;
     if (!PasswordLibrary::parse(text, values, error)) { setStatus(error); return false; }
+    if (lastValue) *lastValue = values.last();
     const auto& active = passwords_.enabledPasswords(); const QSet<QString> enabled(active.cbegin(), active.cend());
     values.removeIf([&](const auto& value) { return enabled.contains(value); });
-    if (values.isEmpty()) { setStatus(QStringLiteral("这些密码已在列表中")); return true; }
+    if (values.isEmpty()) {
+        setStatus(QStringLiteral("密码已在库中"), StatusKind::PasswordSaved);
+        return true;
+    }
     const QSet<QString> added(values.cbegin(), values.cend()); QSet<QString> restored;
     auto lists = passwords_.lists(); QList<PasswordList> separated;
     // Re-adding a disabled password enables only that value, not its old source list.
@@ -225,7 +229,8 @@ bool ArchiveController::addPasswords(const QString& text) {
     const auto count = values.size(); values.removeIf([&](const auto& value) { return restored.contains(value); });
     if (!values.isEmpty()) SavedPasswords(lists, true).entries.append(values);
     if (!savePasswordLists(lists)) return false;
-    setStatus(QStringLiteral("已保存 %1 个密码").arg(count)); return true;
+    setStatus(QStringLiteral("已保存 %1 个密码").arg(count), StatusKind::PasswordSaved);
+    return true;
 }
 
 bool ArchiveController::importPasswords(const QString& path) {

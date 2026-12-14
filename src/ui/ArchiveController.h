@@ -37,7 +37,7 @@ class ArchiveController final : public QObject {
     Q_OBJECT
 public:
     enum class Operation { Extract, Compress, Test, Correct };
-    enum class StatusKind { Message, QueueSummary };
+    enum class StatusKind { Message, QueueSummary, PasswordSaved };
     explicit ArchiveController(QObject *parent = nullptr, const QString& passwordStoragePath = {});
     ~ArchiveController() override;
 
@@ -73,7 +73,7 @@ public:
     bool editPasswordList(const QString& id, const QString& name, const QString& text, const QHash<QString, QString>* comments = nullptr);
     bool setPasswordListEnabled(const QString& id, bool enabled);
     bool removePasswordList(const QString& id);
-    bool addPasswords(const QString& text);
+    bool addPasswords(const QString& text, QString* lastValue = nullptr);
     bool importPasswords(const QString& path);
     bool editPassword(const QString& value, const QString& replacement);
     bool removePasswords(const QStringList& values);
