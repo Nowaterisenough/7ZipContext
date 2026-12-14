@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
+#include <utility>
 
 namespace {
 QString VolumeGroup(const QString& name, const std::optional<NumericArchivePart>& numeric) {
@@ -39,8 +40,28 @@ QString ArchiveVolumeGroup(const QString& filename) {
     return VolumeGroup(name, ParseNumericArchivePart(name.toStdWString()));
 }
 
-NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback progress, const QStringList& relatedFiles, bool probePdfs) {
+NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback progress, const QStringList& relatedFiles, bool probePdfs,
+                                     ScanCache* cache, QHash<QString, MediaType>* detected) {
     NestedArchiveScan result;
+    ScanCache previous;
+    if (cache) previous = std::exchange(*cache, {});
+    QSet<QString> unchanged;
+    auto inspect = [&](const std::wstring& path, const std::vector<std::wstring>& context, bool bundle) {
+        if (!cache) return InspectArchiveFiles(path, context);
+        const auto key = QString::fromStdWString(path);
+        const auto saved = previous.plans.constFind(key);
+        // Native split ZIP aliases depend on other families and must be resolved again.
+        bool reusable = saved != previous.plans.cend() && unchanged.contains(key);
+        if (reusable && bundle) {
+            reusable = saved->volumes.size() == context.size();
+            for (const auto& member : context) reusable &= unchanged.contains(QString::fromStdWString(member));
+            if (reusable) reusable = std::is_permutation(context.begin(), context.end(), saved->volumes.begin());
+        }
+        auto plan = reusable ? *saved : InspectArchiveFiles(path, context);
+        if (plan.error.empty() && !plan.awaitingVolume && plan.volumeName.empty() && (bundle || !plan.split))
+            cache->plans.insert(key, plan);
+        return plan;
+    };
     QMap<QString, QStringList> groups;
     QSet<QString> candidates;
     auto classifyFile = [&](const QString& path) {
@@ -50,19 +71,36 @@ NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback 
             probe.format = L"probe"; probe.probePdf = true; probe.size = static_cast<uint64_t>(info.size()); result.archives.push_back(std::move(probe));
             return;
         }
-        const auto media = DetectMediaFile(path);
+        auto* probe = cache ? &cache->files[path] : nullptr;
+        const auto media = probe && probe->media ? *probe->media : DetectMediaFile(path);
+        if (probe && media.readable) probe->media = media;
+        if (detected && media.readable) detected->insert(path, media);
         if (media.kind == MediaKind::Video) result.videos.append(path);
         if (media.kind == MediaKind::Image) result.images.append(path);
         if (media.kind == MediaKind::None) result.ignored.append(path);
     };
     std::vector<std::wstring> context;
-    for (const auto& file : files + relatedFiles) context.push_back(file.toStdWString());
+    context.reserve(files.size() + relatedFiles.size());
+    for (const auto& file : files) context.push_back(file.toStdWString());
+    for (const auto& file : relatedFiles) context.push_back(file.toStdWString());
     for (const auto& path : files) {
         if (progress && !progress(0, 0)) { result.cancelled = true; return result; }
         const QFileInfo info(path);
         if (!info.isFile() || info.isSymLink()) continue;
         const auto name = info.fileName().toLower();
-        const auto signature = DetectArchiveSignature(path.toStdWString());
+        std::wstring signature;
+        if (cache) {
+            const auto old = previous.files.constFind(path);
+            const auto modified = info.lastModified();
+            if (old != previous.files.cend() && modified.isValid() && old->size == info.size() && old->modified == modified) {
+                unchanged.insert(path);
+                signature = old->signature;
+                cache->files.insert(path, *old);
+            } else {
+                signature = DetectArchiveSignature(path.toStdWString());
+                cache->files.insert(path, {info.size(), modified, signature});
+            }
+        } else signature = DetectArchiveSignature(path.toStdWString());
         const auto numeric = ParseNumericArchivePart(name.toStdWString());
         const auto group = VolumeGroup(name, numeric);
         if (FinishedZipContainer(info, signature)) {
@@ -72,7 +110,7 @@ NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback 
             groups[group].append(path);
             if (!signature.empty() || ArchiveName(name) || (numeric && !numeric->requiresSignature)) candidates.insert(path);
         } else if (!signature.empty() || ArchiveName(name)) {
-            result.archives.push_back(InspectArchiveFiles(path.toStdWString(), context));
+            result.archives.push_back(inspect(path.toStdWString(), context, false));
         } else {
             classifyFile(path);
         }
@@ -84,8 +122,8 @@ NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback 
                 for (const auto& path : bundle) classifyFile(QString::fromStdWString(path));
                 return;
             }
-            auto plan = InspectArchiveFiles(bundle.front(), bundle);
-            if (plan.format == L"zip" && !plan.concatenated) {
+            auto plan = inspect(bundle.front(), bundle, true);
+            if (plan.format == L"zip" && plan.split && !plan.concatenated) {
                 auto native = InspectArchiveFiles(plan.firstVolume, context);
                 if (!native.volumeName.empty()) { native.input = plan.input; plan = std::move(native); }
             }

@@ -1082,8 +1082,16 @@ bool SevenZipCore::Extract(const std::wstring& outDir,
     HRESULT hr = m_archive->Extract(nullptr, (UInt32)-1, 0, callback);
     const bool success = hr == S_OK && callback->Succeeded();
     const auto outputError = callback->OutputError();
+    const auto structuralError = callback->StructuralError();
+    m_passwordIndependentFailure = !structuralError.empty() || !outputError.empty() ||
+        hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL);
     callback->Release();
-    if (!success) m_error = hr == E_ABORT ? L"已取消" : !outputError.empty() ? outputError : L"解压失败：密码、数据校验或输出路径错误（已有文件不会覆盖）";
+    if (!success) {
+        if (hr == E_ABORT) m_error = L"已取消";
+        else if (!outputError.empty()) m_error = outputError;
+        else if (!structuralError.empty()) m_error = structuralError;
+        else m_error = L"解压失败：密码、数据校验或输出路径错误（已有文件不会覆盖）";
+    }
     return success;
 }
 

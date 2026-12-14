@@ -144,6 +144,55 @@ private slots:
         QCOMPARE(QFileInfo(QString::fromStdWString(controller.archives.front().input)), QFileInfo(second));
         QCOMPARE(controller.discoveredInputFiles.size(), 1);
     }
+    void appendedInputsRefreshChangedFilesAndCompleteEarlierBundles() {
+        QTemporaryDir temp;
+        const auto source = temp.filePath("payload.txt");
+        QVERIFY(Write(source, QByteArray(40000, 'v')));
+        const auto base = temp.filePath("archive.7z");
+        QVERIFY(Pack({source}, base, true));
+        const auto missing = base + ".002";
+        const auto saved = temp.filePath("part.saved");
+        QVERIFY(QFile::rename(missing, saved));
+        const auto changed = temp.filePath("changed.bin");
+        QVERIFY(Write(changed, QByteArray::fromHex("ffd8ffe0")));
+        ArchiveController controller(nullptr, temp.filePath("passwords.dat"));
+        controller.addPaths({base + ".001", changed}, false);
+        QCOMPARE(controller.archives.size(), size_t(1));
+        QVERIFY(!controller.archives.front().error.empty());
+        QCOMPARE(controller.mediaInputs.size(), 1);
+        QVERIFY(QFile::rename(saved, missing));
+        QVERIFY(QFile::remove(changed));
+        QVERIFY(Pack({source}, changed));
+        controller.queuePaths({missing}, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 10000);
+        QCOMPARE(controller.archives.size(), size_t(2));
+        for (const auto& plan : controller.archives) QVERIFY(plan.error.empty());
+        QVERIFY(controller.mediaInputs.isEmpty());
+    }
+    void sameNameArchivesPublishInQueueOrder() {
+        QTemporaryDir temp;
+        ArchiveController controller(nullptr, temp.filePath("passwords.dat"));
+        controller.extractDestination = temp.filePath("result");
+        controller.organizeMedia = false;
+        controller.subfolder = true;
+        QStringList paths;
+        for (int i = 0; i < 4; ++i) {
+            const auto folder = temp.filePath(QString::number(i));
+            const auto file = folder + "/payload.txt";
+            QVERIFY(Write(file, QByteArray::number(i)));
+            paths << folder + "/same.7z";
+            QVERIFY(Pack({file}, paths.last()));
+        }
+        controller.addPaths(paths, false);
+        QVERIFY(controller.start(ArchiveController::Operation::Extract));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 20000);
+        QCOMPARE(controller.successes(), 4);
+        QCOMPARE(controller.failures(), 0);
+        for (int i = 0; i < 4; ++i) {
+            const QString folder = i ? QString("same (%1)").arg(i + 1) : QString("same");
+            QCOMPARE(Read(temp.filePath("result/" + folder + "/payload.txt")), QByteArray::number(i));
+        }
+    }
     void cancellingBackgroundScanPreservesExistingQueue() {
         QTemporaryDir temp; QVERIFY(Write(temp.filePath("fixture/video.mp4"), "video"));
         QVERIFY(Pack({temp.filePath("fixture/video.mp4")}, temp.filePath("existing.7z")));

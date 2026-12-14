@@ -53,7 +53,8 @@ MediaType DetectMediaFile(const QString& path) {
 }
 
 MediaOrganizationResult OrganizeExtractedMedia(const QString& outputRoot, const IntermediateArchive& generated,
-                                              const QStringList& generatedDirectories, ProgressCallback progress) {
+                                              const QStringList& generatedDirectories, ProgressCallback progress,
+                                              const QHash<QString, MediaType>& detected) {
     MediaOrganizationResult result;
     if (!generated.error.isEmpty()) { result.error = generated.error; return result; }
     const auto anchoredRoot = QFileInfo(outputRoot).canonicalFilePath();
@@ -63,7 +64,8 @@ MediaOrganizationResult OrganizeExtractedMedia(const QString& outputRoot, const 
     for (const auto& file : generated.files) {
         if (progress && !progress(0, 0)) { result.error = QStringLiteral("已取消整理，其他文件已保留"); return result; }
         if (!VerifyGeneratedFile(file, result.error)) return result;
-        const auto type = DetectMediaFile(file.path);
+        const auto cached = detected.constFind(file.path);
+        const auto type = cached == detected.cend() ? DetectMediaFile(file.path) : *cached;
         if (!type.readable) { result.error = QStringLiteral("无法识别解压文件，其他文件已保留：%1").arg(QFileInfo(file.path).fileName()); return result; }
         if (type.kind == MediaKind::None) other.files.append(file);
         else media.append({file, type});

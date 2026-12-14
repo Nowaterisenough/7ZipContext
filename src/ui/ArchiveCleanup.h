@@ -2,6 +2,7 @@
 #include "ArchivePlan.h"
 #include "SevenZipCore.h"
 #include <QStringList>
+#include <QSet>
 
 struct IntermediateFile {
     QString path, resolvedPath;
@@ -19,6 +20,9 @@ struct ArchiveCleanupResult {
     QString error;
 };
 
+QSet<QString> ArchivePathKeys(const QStringList& paths);
+IntermediateArchive TrackArchiveParts(const ArchivePlan& plan, const QSet<QString>& allowed,
+                                      const QString& outputRoot, const QSet<QString>& protectedPaths);
 IntermediateArchive TrackIntermediateArchive(const ArchivePlan& plan, const QStringList& produced,
                                             const QString& outputRoot, const QStringList& originalInputs);
 ArchiveCleanupResult DeleteIntermediateArchive(const IntermediateArchive& archive, ProgressCallback progress = {});

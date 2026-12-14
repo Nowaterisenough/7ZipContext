@@ -304,6 +304,7 @@ qt_add_library(ArchiveUi STATIC
     src/ui/ArchiveCleanup.cpp src/ui/ArchiveCleanup.h
     src/ui/MediaOrganizer.cpp src/ui/MediaOrganizer.h
     src/ui/InputDiscovery.cpp src/ui/InputDiscovery.h
+    src/ui/ExtractionWork.cpp src/ui/ExtractionWork.h
     src/ui/UpdateManager.cpp src/ui/UpdateManager.h
     src/ui/theme/dark_style.cpp src/ui/theme/dark_style.h
 )

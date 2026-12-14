@@ -26,7 +26,7 @@ bool Auxiliary(const QString& path) {
 }
 }
 
-DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progress) {
+DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progress, ScanCache cache) {
     DiscoveredInputs result;
     QSet<QString> seenFiles, seenDirectories, siblingGroups;
     QStringList pending = paths;
@@ -55,16 +55,26 @@ DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progr
         } else if (info.isFile()) addFile(path);
         if (result.files.size() + pending.size() > 100000) { error(path, QStringLiteral("单次扫描超过 100000 个项目，请分批添加")); break; }
     }
+    using Families = QHash<QString, std::vector<std::wstring>>;
+    QHash<QString, Families> directories;
     // Selecting one volume still discovers its siblings; explicitly supplied folders can also span subdirectories.
     for (qsizetype index = 0; index < result.files.size(); ++index) {
         if (progress && !progress(0, 0)) { result.cancelled = true; return result; }
         const QFileInfo info(result.files[index]); const auto family = ArchiveVolumeGroup(info.fileName());
         if (family.isEmpty()) continue;
-        const auto key = Key(info.absolutePath()) + '|' + family;
+        const auto directory = Key(info.absolutePath());
+        const auto key = directory + '|' + family;
         if (siblingGroups.contains(key)) continue;
-        const auto siblings = info.dir().entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks);
-        std::vector<std::wstring> candidates;
-        for (const auto& sibling : siblings) if (ArchiveVolumeGroup(sibling.fileName()) == family) candidates.push_back(sibling.absoluteFilePath().toStdWString());
+        if (!directories.contains(directory)) {
+            auto& families = directories[directory];
+            const auto siblings = info.dir().entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks);
+            for (const auto& sibling : siblings) {
+                if (progress && !progress(0, 0)) { result.cancelled = true; return result; }
+                const auto group = ArchiveVolumeGroup(sibling.fileName());
+                if (!group.isEmpty()) families[group].push_back(sibling.absoluteFilePath().toStdWString());
+            }
+        }
+        const auto& candidates = directories[directory][family];
         if (family.startsWith("part:")) {
             for (const auto& group : GroupNamedArchiveParts(candidates)) {
                 if (std::none_of(group.begin(), group.end(), [&](const auto& p) { return seenFiles.contains(Key(QString::fromStdWString(p))); })) continue;
@@ -73,7 +83,8 @@ DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progr
         } else for (const auto& p : candidates) addFile(QString::fromStdWString(p));
         siblingGroups.insert(key);
     }
-    auto scan = FindNestedArchives(result.files, progress);
+    auto scan = FindNestedArchives(result.files, progress, {}, false, &cache);
+    result.cache = std::move(cache);
     if (scan.cancelled) { result.cancelled = true; return result; }
     result.archives.insert(result.archives.end(), scan.archives.begin(), scan.archives.end());
     QSet<QString> attached;

@@ -1,4 +1,5 @@
 #include "ArchivePasswords.h"
+#include "ExtractionWork.h"
 #include <QHash>
 #include <QSet>
 #include <QFileInfo>
@@ -50,7 +51,8 @@ ArchivePasswordResult ResolveArchivePassword(SevenZipCore& core, const std::wstr
 }
 
 ArchivePasswordResult ResolveArchivePassword(SevenZipCore& core, const ArchivePlan& plan,
-    const QList<PasswordCandidate>& candidates, ProgressCallback progress, std::function<void(int, int)> attempting) {
+    const QList<PasswordCandidate>& candidates, ProgressCallback progress, std::function<void(int, int)> attempting,
+    const QString& stagingParent) {
     ArchivePasswordResult result;
     auto alive = [&] { return !progress || progress(0, 0); };
     auto cancelled = [&] {
@@ -67,7 +69,15 @@ ArchivePasswordResult ResolveArchivePassword(SevenZipCore& core, const ArchivePl
         return invalid();
     }
     if (opened && !core.NeedsPassword()) { result.state = ArchivePasswordResult::State::Ready; return result; }
-    if (opened && core.TestArchive(L"", progress)) {
+    auto verify = [&](const std::wstring& password) {
+        if (stagingParent.isEmpty()) return core.TestArchive(password, progress);
+        auto stage = CreateExtractionStage(stagingParent);
+        if (!stage) return core.TestArchive(password, progress);
+        if (!core.Extract(stage->path().toStdWString(), password, progress)) return false;
+        result.extracted = std::move(stage);
+        return true;
+    };
+    if (opened && verify(L"")) {
         result.state = ArchivePasswordResult::State::Ready; result.verified = true; return result;
     }
     if (!alive()) return cancelled();
@@ -81,7 +91,7 @@ ArchivePasswordResult ResolveArchivePassword(SevenZipCore& core, const ArchivePl
             if (!core.NeedsPassword()) return invalid();
             continue;
         }
-        if (core.TestArchive(candidate.value.toStdWString(), progress)) {
+        if (verify(candidate.value.toStdWString())) {
             if (!alive()) return cancelled();
             result.state = ArchivePasswordResult::State::Ready;
             result.password = candidate.value; result.source = candidate.source; result.verified = true;

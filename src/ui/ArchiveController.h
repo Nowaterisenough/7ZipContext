@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QHash>
+#include <QSet>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -11,9 +12,11 @@
 #include "SevenZipCore.h"
 #include "PasswordLibrary.h"
 #include "InputDiscovery.h"
+#include "ExtractionWork.h"
 #include "UpdateManager.h"
 
 struct ArchiveTask {
+    enum class Stage { Finished, Waiting, Running, Extracted, Associated, Cancelled, InnerFailed };
     QString name;
     QString detail;
     QString output;
@@ -22,12 +25,19 @@ struct ArchiveTask {
     QStringList inputFiles;
     unsigned depth = 0;
     bool mediaInput = false;
+    QString action;
+    Stage stage = Stage::Finished;
+    QString failureReason;
+    std::shared_ptr<ExtractionProgress> meter;
+    bool failed() const { return stage == Stage::Finished && !success; }
+    bool succeeded() const { return stage == Stage::Extracted || (stage == Stage::Finished && success); }
 };
 
 class ArchiveController final : public QObject {
     Q_OBJECT
 public:
     enum class Operation { Extract, Compress, Test, Correct };
+    enum class StatusKind { Message, QueueSummary };
     explicit ArchiveController(QObject *parent = nullptr, const QString& passwordStoragePath = {});
     ~ArchiveController() override;
 
@@ -37,6 +47,12 @@ public:
     QStringList associatedInputFiles;
     QStringList sources;
     QList<ArchiveTask> tasks;
+    int taskCount() const { return static_cast<int>(tasks.size() + activeTasks_.size()); }
+    const ArchiveTask& taskAt(int row) const {
+        return row < tasks.size() ? tasks[row] : activeTasks_[row - tasks.size()];
+    }
+    int successes() const { return successes_; }
+    int failures() const { return failures_; }
     QStringList videoFiles, imageFiles;
     int cleanedIntermediateFiles = 0;
     uint64_t cleanedIntermediateBytes = 0;
@@ -75,8 +91,10 @@ public:
     bool paused() const { return paused_; }
     bool cancelling() const { return cancelled_; }
     QString status() const { return status_; }
+    StatusKind statusKind() const { return statusKind_; }
     uint64_t completed() const { return completed_; }
     uint64_t total() const { return total_; }
+    std::pair<uint64_t, uint64_t> runningProgress() const;
     unsigned jobIndex() const { return jobIndex_; }
     unsigned jobCount() const { return jobCount_; }
     double speed() const { return speed_; }
@@ -92,7 +110,7 @@ public:
     void togglePause();
     void cancel();
     void requestQuit();
-    void setStatus(const QString& text);
+    void setStatus(const QString& text, StatusKind kind = StatusKind::Message);
     void notifyOptions();
     void savePreferences();
     QByteArray windowGeometry() const;
@@ -102,6 +120,7 @@ signals:
     void queueChanged();
     void optionsChanged();
     void tasksChanged();
+    void taskRowsChanged(const QSet<int>& rows);
     void progressChanged();
     void busyChanged();
     void statusChanged(const QString& text);
@@ -122,6 +141,13 @@ private:
         uint64_t removedOtherBytes = 0;
     };
     void finish(Result result);
+    void postTask(int index, ArchiveTask task);
+    QList<ArchiveTask> activeTasks_;
+    void publishTasks(int first = -1);
+    QHash<int, std::shared_ptr<ExtractionProgress>> meters_;
+    QSet<int> dirtyTasks_;
+    QList<quint8> outcomes_;
+    int successes_ = 0, failures_ = 0;
     void applyDiscoveredInputs(DiscoveredInputs inputs);
     QStringList queuedInputPaths() const;
     bool savePasswordLists(const QList<PasswordList>& lists);
@@ -133,6 +159,7 @@ private:
     QString passwordError_;
     QHash<QString, QString> passwordMatches_;
     bool busy_ = false, quitAfterJob_ = false;
+    ScanCache scanCache_;
     bool scanning_ = false;
     std::atomic<bool> scanCancelled_{false};
     std::atomic<bool> paused_{false}, cancelled_{false};
@@ -147,4 +174,5 @@ private:
     QList<double> speeds_;
     std::chrono::steady_clock::time_point sampledAt_;
     QString status_;
+    StatusKind statusKind_ = StatusKind::Message;
 };

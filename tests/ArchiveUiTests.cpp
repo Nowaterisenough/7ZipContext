@@ -175,6 +175,62 @@ private slots:
         window.findChild<QListWidget*>("taskList")->setCurrentRow(1);
         QVERIFY(!window.findChild<QPushButton*>("openOutput")->isEnabled());
     }
+    void compactTasksShowMultipleResultsAndFilterByOutcome() {
+        QTemporaryDir temp;
+        ArchiveController controller(nullptr, temp.filePath("library.dat"));
+        controller.hideOnBlur = false;
+        ArchiveWindow popup(controller, true);
+        popup.resize(440, 620);
+        popup.navigate("tasks");
+        popup.show();
+        for (int i = 0; i < 14; ++i) {
+            const bool success = i % 3 != 0;
+            ArchiveTask task{QString("item-%1.zip").arg(i), success ? QStringLiteral("完成") : QStringLiteral("缺少分卷"),
+                success ? temp.path() : QString{}, success};
+            task.action = QStringLiteral("解压");
+            if (i == 1) task.stage = ArchiveTask::Stage::Extracted;
+            controller.tasks.append(task);
+        }
+        emit controller.tasksChanged();
+        auto* list = popup.findChild<QListWidget*>("taskList");
+        auto* filter = popup.findChild<QTabBar*>("taskFilter");
+        auto* open = popup.findChild<QPushButton*>("openOutput");
+        QCoreApplication::processEvents();
+        int visible = 0;
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->viewport()->rect().contains(list->visualItemRect(list->item(i)))) ++visible;
+        }
+        QVERIFY(visible >= 12);
+        QCOMPARE(filter->tabText(1), QStringLiteral("成功 9"));
+        QCOMPARE(filter->tabText(2), QStringLiteral("失败 5"));
+        QCOMPARE(list->visualItemRect(list->item(0)).height(), list->visualItemRect(list->item(1)).height());
+        QVERIFY(list->item(0)->toolTip().contains(QStringLiteral("缺少分卷")));
+        QVERIFY(open->isEnabled());
+        filter->setCurrentIndex(2);
+        QVERIFY(!open->isEnabled());
+        for (int i = 0; i < list->count(); ++i) {
+            QCOMPARE(list->item(i)->isHidden(), controller.tasks[i].success);
+            if (!list->item(i)->isHidden()) {
+                const auto description = list->item(i)->data(Qt::AccessibleDescriptionRole).toString();
+                QVERIFY(description.contains(QStringLiteral("解压失败")));
+                QVERIFY(description.contains(QStringLiteral("缺少分卷")));
+            }
+        }
+        filter->setCurrentIndex(1);
+        QVERIFY(open->isEnabled());
+        QVERIFY(controller.tasks[list->currentRow()].success);
+        QVERIFY(!list->item(1)->isHidden());
+        controller.tasks[1].stage = ArchiveTask::Stage::Finished;
+        controller.tasks[1].success = false;
+        controller.tasks[1].failureReason = QStringLiteral("整理失败");
+        emit controller.tasksChanged();
+        QCOMPARE(filter->tabText(1), QStringLiteral("成功 8"));
+        QCOMPARE(filter->tabText(2), QStringLiteral("失败 6"));
+        QVERIFY(list->item(1)->isHidden());
+        filter->setCurrentIndex(2);
+        QVERIFY(!list->item(1)->isHidden());
+        QVERIFY(list->item(1)->toolTip().contains(QStringLiteral("整理失败")));
+    }
     void compactChoicesFitTheirLabelsAndViewport() {
         QTemporaryDir temporary;
         ArchiveController controller(nullptr, temporary.filePath("library.dat")); controller.rememberGeometry = false;
@@ -281,6 +337,11 @@ private slots:
         const auto thumbPixel = popupNavigation->mapTo(&popup, popupNavigation->IndicatorRect().topLeft().toPoint() + QPoint(8, 8));
         QCOMPARE(popupImage.pixelColor(QPoint(qRound(thumbPixel.x() * popupImage.devicePixelRatio()), qRound(thumbPixel.y() * popupImage.devicePixelRatio()))), QColor("#25262c"));
         auto* volume = popup.findChild<QComboBox*>("volumeSize"); QVERIFY(volume);
+        volume->setCurrentText("1G");
+        volume->lineEdit()->clear();
+        QTest::keyClicks(volume->lineEdit(), "250M");
+        QCOMPARE(controller.volumeSize, QStringLiteral("250M"));
+        QCOMPARE(main.findChild<QComboBox*>("volumeSize")->currentText(), controller.volumeSize);
         volume->showPopup();
         QEvent deactivate(QEvent::WindowDeactivate);
         QApplication::sendEvent(&popup, &deactivate); QTest::qWait(20);
@@ -458,6 +519,55 @@ private slots:
         QVERIFY(start->mapTo(scroll->viewport(), QPoint(0, start->height())).y() <= scroll->viewport()->height());
         QVERIFY(start->mapTo(&popup, QPoint()).y() < quick->mapTo(&popup, QPoint()).y());
         QVERIFY(quick->mapTo(&popup, QPoint()).y() < addFiles->mapTo(&popup, QPoint()).y());
+    }
+    void longQueuesKeepPrimaryActionsInView() {
+        QTemporaryDir temp;
+        ArchiveController controller(nullptr, temp.filePath("library.dat"));
+        controller.rememberGeometry = false;
+        controller.hideOnBlur = false;
+        ArchiveWindow main(controller), popup(controller, true);
+        for (int i = 0; i < 20; ++i) {
+            ArchivePlan plan;
+            plan.input = QString("volume-%1.zip").arg(i).toStdWString();
+            controller.archives.push_back(plan);
+            controller.sources.append(temp.filePath(QString("item-%1.txt").arg(i)));
+        }
+        emit controller.queueChanged();
+        controller.setStatus(QStringLiteral("任务已取消"));
+        for (auto* window : {&main, &popup}) {
+            window->resize(window->compact() ? 440 : 820, 620);
+            window->show();
+            for (int i = 0; i < 2; ++i) {
+                window->navigate(i ? "compress" : "extract");
+                QCoreApplication::processEvents();
+                auto* scroll = qobject_cast<QScrollArea*>(window->pageWidget(i));
+                auto* start = window->findChild<QPushButton*>(i ? "startCompression" : "startExtraction");
+                QVERIFY(start->isEnabled());
+                const QRect bounds(start->mapTo(scroll->viewport(), QPoint()), start->size());
+                QVERIFY(scroll->viewport()->rect().contains(bounds));
+                QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            }
+        }
+    }
+    void cancellingScanFromHomePreservesQueuedInputs() {
+        QTemporaryDir temp;
+        ArchiveController controller(nullptr, temp.filePath("library.dat"));
+        controller.rememberGeometry = false;
+        ArchiveWindow window(controller, true);
+        window.show();
+        ArchivePlan plan;
+        plan.input = L"existing.zip";
+        controller.archives.push_back(plan);
+        emit controller.queueChanged();
+        controller.queuePaths({temp.path()}, false, true);
+        auto* cancel = window.findChild<QPushButton*>("cancelScan");
+        QVERIFY(cancel->isVisible());
+        cancel->click();
+        QVERIFY(!cancel->isEnabled());
+        QTRY_VERIFY(!controller.busy());
+        QVERIFY(!cancel->isVisible());
+        QCOMPARE(controller.archives.size(), size_t(1));
+        QVERIFY(window.findChild<QPushButton*>("startExtraction")->isEnabled());
     }
     void updateControlsSynchronizeAndAreSearchable() {
         QTemporaryDir temporary;

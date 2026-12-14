@@ -36,8 +36,10 @@
 namespace theme = desktop::theme;
 namespace {
 QString Q(const std::wstring& text) { return QString::fromStdWString(text); }
-enum ItemRole { Detail = Qt::UserRole + 1, Badge, Ink, Path, PasswordValue, SearchText };
+enum ItemRole { Detail = Qt::UserRole + 1, Badge, Ink, Path, PasswordValue, SearchText, RunningTask };
 constexpr int PasswordRowHeight = 36;
+constexpr int QueueRowHeight = 66;
+constexpr int TaskRowHeight = 36;
 QColor MagpieAccent() { return QColor("#a5b4fc"); }
 
 QString ShellStyle() {
@@ -50,6 +52,8 @@ QString ShellStyle() {
         QToolButton[shellTool="true"] { background: transparent; border: 0; padding: 0; }
         QToolButton[shellTool="true"]:hover, QToolButton[shellTool="true"]:checked { background: #2d2d33; }
         QToolButton[shellTool="true"]:focus { border: 0; }
+        QPushButton#startExtraction, QPushButton#startCompression { min-height: 32px; }
+        QLineEdit { placeholder-text-color: #92929e; }
         QScrollBar[scrollable="false"]::handle { background: transparent; }
     )");
 }
@@ -99,9 +103,10 @@ desktop::SegmentedTabBar* Segments(const char* name, const QStringList& items) {
     segments->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     return segments;
 }
-QFrame* Card() {
+QFrame* Card(bool compact = false) {
     auto* card = new QFrame;
     card->setProperty("settingsCard", true);
+    card->setProperty("compactRows", compact);
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
@@ -112,10 +117,11 @@ QFrame* Row(QFrame* card, const QString& title, const QString& description, QWid
     row->setProperty("settingsRow", true);
     row->setProperty("searchText", title + ' ' + description);
     if (last) row->setProperty("settingsLastRow", true);
-    row->setMinimumHeight(description.isEmpty() ? 54 : 67);
+    const bool compact = card->property("compactRows").toBool();
+    if (!compact) row->setMinimumHeight(description.isEmpty() ? 54 : 67);
     auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(15, 13, 15, 13);
-    layout->setSpacing(20);
+    layout->setContentsMargins(14, compact ? 7 : 13, 14, compact ? 7 : 13);
+    layout->setSpacing(12);
     auto* labels = new QVBoxLayout;
     labels->setSpacing(2);
     auto* name = Label(title, false, true);
@@ -134,8 +140,11 @@ QFrame* Row(QFrame* card, const QString& title, const QString& description, QWid
         note->setWordWrap(true);
         labels->addWidget(note);
     }
-    layout->addLayout(labels, 1);
-    layout->addWidget(control, control->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ? 2 : 0);
+    const bool expanding = control->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding;
+    if (expanding) name->setMinimumWidth(76);
+    layout->addLayout(labels, expanding ? 0 : 1);
+    layout->setAlignment(labels, Qt::AlignVCenter);
+    layout->addWidget(control, expanding ? 1 : 0);
     static_cast<QVBoxLayout*>(card->layout())->addWidget(row);
     return row;
 }
@@ -166,26 +175,45 @@ QWidget* Page(QVBoxLayout*& layout, const char* name) {
 }
 class ArchiveDelegate final : public QStyledItemDelegate {
 public:
-    explicit ArchiveDelegate(QObject* parent = nullptr, bool dense = false) : QStyledItemDelegate(parent), dense_(dense) {}
-    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {300, dense_ ? PasswordRowHeight : 66}; }
+    explicit ArchiveDelegate(QObject* parent, const ArchiveController* controller = nullptr)
+        : QStyledItemDelegate(parent), controller_(controller) {}
+
+    QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
+        return {300, controller_ ? TaskRowHeight : QueueRowHeight};
+    }
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        painter->save(); painter->setRenderHint(QPainter::Antialiasing);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
         painter->fillRect(option.rect, option.state & QStyle::State_Selected ? theme::RaisedColor(option.widget) : theme::SurfaceColor(option.widget));
-        if (!dense_) {
+        const auto ink = index.data(Ink).value<QColor>();
+        const auto badgeText = index.data(Badge).toString();
+        QRect title;
+        if (controller_) {
+            title = option.rect.adjusted(13, 0, -97, 0);
+            if (index.data(RunningTask).toBool() && index.row() < controller_->taskCount())
+                paintProgress(*painter, option.rect, title, controller_->taskAt(index.row()));
+            const QRectF badge(option.rect.right() - 85, option.rect.center().y() - 11, 74, 23);
+            auto tint = ink;
+            tint.setAlpha(ink == QColor(theme::Error) ? 42 : 22);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(tint);
+            painter->drawRoundedRect(badge, 6, 6);
+            painter->setFont(desktop::type::Font(11.5, QFont::DemiBold));
+            painter->setPen(ink);
+            painter->drawText(badge, Qt::AlignCenter, badgeText);
+        } else {
+            title = option.rect.adjusted(65, 9, -17, -34);
             const QRectF badge(option.rect.left() + 15, option.rect.top() + 15, 36, 36);
             painter->setPen(Qt::NoPen); painter->setBrush(theme::RaisedColor(option.widget)); painter->drawRoundedRect(badge, 7, 7);
             painter->setFont(desktop::type::Font(10.5));
-            painter->setPen(QColor(theme::Text)); painter->drawText(badge, Qt::AlignCenter, index.data(Badge).toString());
+            painter->setPen(QColor(theme::Text)); painter->drawText(badge, Qt::AlignCenter, badgeText);
+            painter->setFont(desktop::type::Detail());
+            painter->setPen(ink);
+            painter->drawText(title.translated(0, 24), Qt::AlignLeft | Qt::AlignVCenter,
+                painter->fontMetrics().elidedText(index.data(Detail).toString(), Qt::ElideRight, title.width()));
         }
-        const int textLeft = dense_ ? 12 : 65;
-        const QRect title(option.rect.left() + textLeft, option.rect.top() + (dense_ ? 3 : 9), option.rect.width() - textLeft - 17, dense_ ? 20 : 23);
         painter->setFont(desktop::type::RowTitle()); painter->setPen(QColor(theme::Text));
         painter->drawText(title, Qt::AlignLeft | Qt::AlignVCenter, painter->fontMetrics().elidedText(index.data().toString(), Qt::ElideMiddle, title.width()));
-        painter->setFont(desktop::type::Detail());
-        painter->setPen(index.data(Ink).value<QColor>());
-        const QRect detail = dense_ ? QRect(title.left(), option.rect.top() + 23, title.width(), 17) : title.translated(0, 24);
-        painter->drawText(detail, Qt::AlignLeft | Qt::AlignVCenter,
-            painter->fontMetrics().elidedText(index.data(Detail).toString(), Qt::ElideRight, title.width()));
         if (index.row() + 1 < index.model()->rowCount()) {
             painter->setPen(theme::DividerColor(option.widget));
             painter->drawLine(option.rect.bottomLeft() + QPoint(15, 0), option.rect.bottomRight() - QPoint(15, 0));
@@ -197,7 +225,28 @@ public:
         painter->restore();
     }
 private:
-    bool dense_;
+    void paintProgress(QPainter& painter, const QRect& row, QRect& title, const ArchiveTask& task) const {
+        const auto total = task.meter ? task.meter->total.load() : controller_->total();
+        if (!total) return;
+        const auto done = task.meter ? task.meter->done.load() : controller_->completed();
+        const double fraction = std::min(1.0, double(done) / total);
+        const double speed = controller_->paused() ? 0 : task.meter ? task.meter->speed : controller_->speed();
+        const double megabytes = speed / (1024 * 1024);
+        auto fill = controller_->paused() ? QColor(theme::Amber) : MagpieAccent();
+        // A logarithmic scale keeps changes visible across both slow and fast volumes.
+        fill.setAlphaF(0.12 + 0.25 * std::min(1.0, std::log2(1.0 + megabytes) / 10));
+        painter.fillRect(QRect(row.topLeft(), QSize(qRound(row.width() * fraction), row.height())), fill);
+        const auto rate = Q(FormatBytes(static_cast<uint64_t>(speed))) + QStringLiteral("/s");
+        painter.setPen(QColor(theme::Text));
+        painter.setFont(desktop::type::Detail());
+        const auto metrics = title.right();
+        painter.drawText(QRect(metrics - 43, row.top(), 44, row.height()), Qt::AlignRight | Qt::AlignVCenter,
+                         QString::number(qRound(fraction * 100)) + '%');
+        painter.drawText(QRect(metrics - 143, row.top(), 92, row.height()), Qt::AlignRight | Qt::AlignVCenter, rate);
+        title.setRight(metrics - 150);
+    }
+
+    const ArchiveController* controller_;
 };
 class RoundedArchiveList final : public QListWidget {
 protected:
@@ -213,6 +262,27 @@ void AddItem(QListWidget* list, const QString& name, const QString& detail, cons
     item->setData(Detail, detail); item->setData(Badge, badge); item->setData(Ink, ink); item->setData(Path, path);
     item->setData(Qt::AccessibleDescriptionRole, detail);
     item->setToolTip(name + '\n' + detail + (path.isEmpty() ? QString{} : '\n' + path));
+}
+
+struct TaskLabel {
+    QString text;
+    QColor color;
+};
+
+TaskLabel ResultLabel(const ArchiveTask& task) {
+    using Stage = ArchiveTask::Stage;
+    switch (task.stage) {
+    case Stage::Waiting: return {QStringLiteral("等待中"), QColor(theme::Muted)};
+    case Stage::Running: return {task.action + QStringLiteral("中"), MagpieAccent()};
+    case Stage::Extracted: return {QStringLiteral("已解压"), QColor(theme::Success)};
+    case Stage::Associated: return {QStringLiteral("已关联"), QColor(theme::Muted)};
+    case Stage::Cancelled: return {QStringLiteral("已取消"), QColor(theme::Amber)};
+    case Stage::InnerFailed: return {QStringLiteral("内层失败"), QColor(theme::Amber)};
+    case Stage::Finished:
+        if (task.success) return {task.action + QStringLiteral("成功"), QColor(theme::Success)};
+        return {task.action + QStringLiteral("失败"), QColor(theme::Error)};
+    }
+    return {};
 }
 }
 
@@ -315,7 +385,7 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
         connect(close, &QToolButton::clicked, this, &QWidget::hide);
     }
     shell_->navigate = [this](const QString& page) { navigate(page); };
-    for (auto* page : {makeExtractPage(), makeCompressPage(), makeTasksPage(), makeSettingsPage(false), makeSettingsPage(true), makePasswordsPage()}) {
+    for (auto* page : {makeInputPage(false), makeInputPage(true), makeTasksPage(), makeSettingsPage(false), makeSettingsPage(true), makePasswordsPage()}) {
         auto* scroll = new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
         scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
         auto* scrollbar = scroll->verticalScrollBar();
@@ -328,16 +398,30 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
         });
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); scroll->setWidget(page); shell_->pages->addWidget(scroll);
     }
-    status_ = Label(controller_.status(), true); status_->setObjectName(QStringLiteral("operationStatus"));
-    status_->setWordWrap(true); status_->setContentsMargins(20, 6, 20, 10); layout->addWidget(status_);
+    footer_ = new QHBoxLayout;
+    footer_->setSpacing(8);
+    status_ = Label(controller_.status(), true);
+    status_->setObjectName(QStringLiteral("operationStatus"));
+    status_->setWordWrap(true);
+    status_->setContentsMargins(0, 6, 0, 10);
+    footer_->addWidget(status_, 1);
+    cancelScan_ = Button(QStringLiteral("取消扫描"), "cancelScan");
+    footer_->addWidget(cancelScan_);
+    layout->addLayout(footer_);
+    connect(cancelScan_, &QPushButton::clicked, &controller_, &ArchiveController::cancel);
     connect(shell_->refresh, &QToolButton::clicked, &controller_, &ArchiveController::rescan);
     connect(shell_->panel, &QToolButton::clicked, this, &ArchiveWindow::quickPanelRequested);
     connect(shell_->search, &QLineEdit::textChanged, this, &ArchiveWindow::filterSettings);
     connect(&controller_, &ArchiveController::queueChanged, this, &ArchiveWindow::refreshQueues);
-    connect(&controller_, &ArchiveController::tasksChanged, this, &ArchiveWindow::refreshTasks);
+    connect(&controller_, &ArchiveController::taskRowsChanged, this, [this](const QSet<int>& rows) {
+        if (isVisible()) refreshTasks(rows);
+        else tasksPending_ = true;
+    });
     connect(&controller_, &ArchiveController::optionsChanged, this, &ArchiveWindow::syncOptions);
     connect(&controller_, &ArchiveController::busyChanged, this, &ArchiveWindow::syncBusy);
-    connect(&controller_, &ArchiveController::progressChanged, this, &ArchiveWindow::syncProgress);
+    connect(&controller_, &ArchiveController::progressChanged, this, [this] {
+        if (isVisible() && page_ == "tasks") syncProgress();
+    });
     connect(&controller_, &ArchiveController::passwordsChanged, this, &ArchiveWindow::refreshPasswords);
     connect(&controller_.updates(), &UpdateManager::changed, this, &ArchiveWindow::syncUpdates);
     connect(&controller_, &ArchiveController::statusChanged, this, &ArchiveWindow::syncStatus);
@@ -356,11 +440,73 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
     alignPages();
 }
 
-QWidget* ArchiveWindow::makeQueue(bool sources) {
+QWidget* ArchiveWindow::makeInputPage(bool compress) {
+    QVBoxLayout* layout;
+    auto* page = Page(layout, compress ? "compressPage" : "extractPage");
+    auto* start = compress ? Button(QStringLiteral("开始压缩"), "startCompression", true)
+                           : Button(QStringLiteral("开始解压"), "startExtraction", true);
+    const auto operation = compress ? ArchiveController::Operation::Compress : ArchiveController::Operation::Extract;
+    connect(start, &QPushButton::clicked, this, [this, operation] { run(operation); });
+    editable_ << start;
+
+    auto* options = layout;
+    if (compact_) {
+        layout->setSpacing(8);
+        layout->addWidget(start);
+        if (!compress) layout->addWidget(makeQuickPassword());
+        addQueue(layout, compress);
+    } else {
+        auto* content = new QWidget;
+        content->setMaximumHeight(560);
+        auto* columns = new QHBoxLayout(content);
+        columns->setContentsMargins(0, 0, 0, 0);
+        columns->setSpacing(16);
+        auto* files = new QVBoxLayout;
+        files->setSpacing(12);
+        options = new QVBoxLayout;
+        options->setSpacing(12);
+        columns->addLayout(files, 12);
+        columns->addLayout(options, 13);
+        layout->addWidget(content, 1);
+        layout->addStretch();
+        addQueue(files, compress);
+        if (!compress) options->addWidget(makeQuickPassword());
+    }
+    auto* card = compress ? makeCompressOptions() : makeExtractOptions();
+    editable_ << card;
+    options->addWidget(card, compact_ ? 0 : 1);
+    if (!compact_) options->addWidget(start);
+    return page;
+}
+
+void ArchiveWindow::addQueue(QVBoxLayout* layout, bool sources) {
+    auto* toolbar = new QHBoxLayout;
+    toolbar->setSpacing(8);
+    auto* add = Button(QStringLiteral("添加文件…"), sources ? "addSource" : "addArchive");
+    auto* folder = Button(QStringLiteral("添加文件夹…"), sources ? "addFolder" : "addExtractionFolder");
+    auto* remove = Button(QStringLiteral("移除"), sources ? "removeSource" : "removeArchive");
+    auto* clear = Button(QStringLiteral("清空"), sources ? "clearSources" : "clearArchives");
+    toolbar->addWidget(add);
+    toolbar->addWidget(folder);
+    toolbar->addStretch();
+    toolbar->addWidget(remove);
+    toolbar->addWidget(clear);
+    layout->addLayout(toolbar);
+    editable_ << add << folder << remove << clear;
+    connect(add, &QPushButton::clicked, this, [this] { pickFiles(); });
+    connect(folder, &QPushButton::clicked, this, [this] { pickFiles(true); });
+    connect(clear, &QPushButton::clicked, this, [this, sources] { controller_.clear(sources); });
+
     auto* card = new QFrame; card->setProperty("statModule", true);
     card->setObjectName(sources ? QStringLiteral("sourceDropZone") : QStringLiteral("archiveDropZone"));
-    auto* layout = new QVBoxLayout(card); layout->setContentsMargins(1, 1, 1, 1);
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(1, 1, 1, 1);
     auto* pages = new QStackedWidget;
+    if (compact_) {
+        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        card->setMinimumHeight(QueueRowHeight + 4);
+        card->setMaximumHeight(3 * QueueRowHeight + 4);
+    }
     auto* empty = Button(QStringLiteral("添加文件或拖入此处"), sources ? "chooseSources" : "chooseArchives");
     empty->setProperty("dropTarget", true);
     empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -373,72 +519,78 @@ QWidget* ArchiveWindow::makeQueue(bool sources) {
     list->setObjectName(sources ? QStringLiteral("sourceList") : QStringLiteral("archiveList"));
     list->setItemDelegate(new ArchiveDelegate(list)); list->setUniformItemSizes(true);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    pages->addWidget(list); layout->addWidget(pages);
-    editable_.append(list);
-    auto* remove = new QShortcut(QKeySequence(Qt::Key_Delete), list); remove->setContext(Qt::WidgetShortcut);
-    connect(remove, &QShortcut::activated, this, [this, list, sources] { controller_.remove(list->currentRow(), sources); });
-    if (sources) { sources_ = list; sourceQueue_ = pages; } else { archives_ = list; archiveQueue_ = pages; }
-    return card;
+    pages->addWidget(list);
+    body->addWidget(pages);
+    layout->addWidget(card, 1);
+    editable_ << list;
+    connect(list, &QListWidget::currentRowChanged, this, &ArchiveWindow::syncQueueActions);
+    connect(remove, &QPushButton::clicked, this, [this, list, sources] { controller_.remove(list->currentRow(), sources); });
+    auto* shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), list);
+    shortcut->setContext(Qt::WidgetShortcut);
+    connect(shortcut, &QShortcut::activated, remove, &QPushButton::click);
+
+    if (sources) {
+        sources_ = list;
+        sourceQueue_ = pages;
+        sourceCount_ = Label({}, true);
+        layout->addWidget(sourceCount_);
+        return;
+    }
+    archives_ = list;
+    archiveQueue_ = pages;
+    auto* actions = new QHBoxLayout;
+    actions->setSpacing(8);
+    auto* test = Button(QStringLiteral("检测完整性"), "testArchives");
+    auto* correct = Button(QStringLiteral("修正名称"), "correctName");
+    archiveCount_ = Label({}, true);
+    archiveCount_->setWordWrap(true);
+    actions->addWidget(archiveCount_, 1);
+    actions->addWidget(test);
+    actions->addWidget(correct);
+    layout->addLayout(actions);
+    editable_ << test << correct;
+    connect(test, &QPushButton::clicked, this, [this] { run(ArchiveController::Operation::Test); });
+    connect(correct, &QPushButton::clicked, this, [this] {
+        controller_.start(ArchiveController::Operation::Correct, archives_->currentRow());
+    });
 }
 
-QWidget* ArchiveWindow::makeExtractPage() {
-    QVBoxLayout* layout; auto* page = Page(layout, "extractPage");
-    auto* start = Button(QStringLiteral("开始解压"), "startExtraction", true);
-    if (compact_) { start->setMinimumHeight(38); layout->addWidget(start); }
+QWidget* ArchiveWindow::makeQuickPassword() {
     auto* quickPassword = new QWidget;
     auto* quickLayout = new QHBoxLayout(quickPassword); quickLayout->setContentsMargins(0, 0, 0, 0); quickLayout->setSpacing(8);
     auto* savedPassword = Edit("quickPassword", QStringLiteral("输入常用密码，回车添加")); savedPassword->setMaxLength(1024);
     auto* addPassword = Button(QStringLiteral("添加密码"), "quickAddPassword");
+    addPassword->setEnabled(false);
+    connect(savedPassword, &QLineEdit::textChanged, addPassword, [addPassword](const QString& text) {
+        addPassword->setEnabled(!text.isEmpty());
+    });
     auto* passwords = Button(QStringLiteral("密码列表"), "openPasswordLists");
     quickLayout->addWidget(savedPassword, 1); quickLayout->addWidget(addPassword); quickLayout->addWidget(passwords);
-    layout->addWidget(quickPassword);
+    editable_ << quickPassword;
+    connect(passwords, &QPushButton::clicked, this, [this] { navigate(QStringLiteral("passwords")); });
     const auto savePassword = [this, savedPassword] {
         if (controller_.addPasswords(savedPassword->text())) { savedPassword->clear(); savedPassword->setFocus(); }
     };
     connect(addPassword, &QPushButton::clicked, this, savePassword);
-    connect(savedPassword, &QLineEdit::returnPressed, this, savePassword);
-    auto* toolbar = new QHBoxLayout; toolbar->setSpacing(8);
-    auto* add = Button(QStringLiteral("添加文件…"), "addArchive");
-    auto* folder = Button(QStringLiteral("添加文件夹…"), "addExtractionFolder");
-    auto* correct = Button(QStringLiteral("修正名称"), "correctName");
-    auto* remove = Button(QStringLiteral("移除"), "removeArchive");
-    auto* clear = Button(QStringLiteral("清空"), "clearArchives");
-    toolbar->addWidget(add); toolbar->addWidget(folder); toolbar->addStretch(); toolbar->addWidget(remove); toolbar->addWidget(clear);
-    layout->addLayout(toolbar);
-    archiveCount_ = Label({}, true); layout->addWidget(archiveCount_); layout->addWidget(makeQueue(false));
-    auto* card = Card();
+    connect(savedPassword, &QLineEdit::returnPressed, addPassword, &QPushButton::click);
+    return quickPassword;
+}
+
+QWidget* ArchiveWindow::makeExtractOptions() {
+    auto* card = Card(compact_);
     extractDestination_ = Edit("extractDestination", QStringLiteral("当前目录（源文件所在目录）"));
     auto* browse = Button(QStringLiteral("选择…"), "browseExtraction");
     Row(card, QStringLiteral("保存位置"), {}, WithBrowse(extractDestination_, browse));
-    extractMode_ = Segments("extractMode", {QStringLiteral("独立目录"), QStringLiteral("直接解压")});
-    Row(card, QStringLiteral("解压方式"), {}, extractMode_);
-    extractMode_->setToolTip(QStringLiteral("已有文件不会覆盖"));
     extractPassword_ = Edit("extractPassword", QStringLiteral("输入密码（可选）"), true);
     Row(card, QStringLiteral("本次密码"), {}, extractPassword_);
-    autoNested_ = Segments("autoNested", {QStringLiteral("关闭"), QStringLiteral("开启")});
-    autoNested_->setAccessibleName(QStringLiteral("自动解压内层"));
-    Row(card, QStringLiteral("自动解压内层"), {}, autoNested_);
     organizeMedia_ = Segments("organizeMedia", {QStringLiteral("关闭"), QStringLiteral("开启")});
-    organizeMedia_->setAccessibleName(QStringLiteral("仅保留视频和图片"));
     organizeMedia_->setToolTip(QStringLiteral("每组压缩包解压成功后，将视频和图片直接放在独立子文件夹中，再删除其他解压文件。无媒体、失败或取消时保留内容；原始压缩包和已有文件保留。"));
-    Row(card, QStringLiteral("仅保留视频和图片"), QStringLiteral("视频和图片放在同一文件夹，删除其他解压文件"), organizeMedia_, true);
-    layout->addWidget(card);
-    auto* actions = new QHBoxLayout;
-    auto* test = Button(QStringLiteral("检测完整性"), "testArchives");
-    actions->addWidget(test); actions->addWidget(correct); actions->addStretch();
-    if (!compact_) actions->addWidget(start);
-    layout->addLayout(actions); layout->addStretch();
-    editable_ << add << folder << correct << remove << clear << card << test << start << quickPassword;
-    connect(add, &QPushButton::clicked, this, [this] { pickFiles(); });
-    connect(folder, &QPushButton::clicked, this, [this] { pickFiles(true); });
-    connect(archives_, &QListWidget::currentRowChanged, this, &ArchiveWindow::syncQueueActions);
-    connect(correct, &QPushButton::clicked, this, [this] { controller_.start(ArchiveController::Operation::Correct, archives_->currentRow()); });
-    connect(remove, &QPushButton::clicked, this, [this] { controller_.remove(archives_->currentRow(), false); });
-    connect(clear, &QPushButton::clicked, this, [this] { controller_.clear(false); });
+    Row(card, QStringLiteral("仅保留视频和图片"), QStringLiteral("开启后使用独立目录并解压内层，整理成功后删除其他解压文件"), organizeMedia_);
+    extractMode_ = Segments("extractMode", {QStringLiteral("独立目录"), QStringLiteral("直接解压")});
+    Row(card, QStringLiteral("解压方式"), {}, extractMode_);
+    autoNested_ = Segments("autoNested", {QStringLiteral("关闭"), QStringLiteral("开启")});
+    Row(card, QStringLiteral("自动解压内层"), {}, autoNested_, true);
     connect(browse, &QPushButton::clicked, this, [this] { pickDestination(false); });
-    connect(passwords, &QPushButton::clicked, this, [this] { navigate(QStringLiteral("passwords")); });
-    connect(test, &QPushButton::clicked, this, [this] { run(ArchiveController::Operation::Test); });
-    connect(start, &QPushButton::clicked, this, [this] { run(ArchiveController::Operation::Extract); });
     connect(extractDestination_, &QLineEdit::textEdited, this, [this](const QString& text) { controller_.extractDestination = text; controller_.notifyOptions(); });
     connect(extractPassword_, &QLineEdit::textEdited, this, [this](const QString& text) { controller_.extractPassword = text; controller_.notifyOptions(); });
     connect(extractMode_, &QTabBar::currentChanged, this, [this](int index) { if (synchronizing_) return; controller_.subfolder = index == 0; controller_.notifyOptions(); });
@@ -450,19 +602,11 @@ QWidget* ArchiveWindow::makeExtractPage() {
         if (synchronizing_) return;
         controller_.organizeMedia = index == 1; controller_.savePreferences(); controller_.notifyOptions();
     });
-    return page;
+    return card;
 }
 
-QWidget* ArchiveWindow::makeCompressPage() {
-    QVBoxLayout* layout; auto* page = Page(layout, "compressPage");
-    auto* toolbar = new QHBoxLayout; toolbar->setSpacing(8);
-    auto* add = Button(QStringLiteral("添加文件…"), "addSource");
-    auto* folder = Button(QStringLiteral("添加文件夹…"), "addFolder");
-    auto* remove = Button(QStringLiteral("移除"), "removeSource");
-    auto* clear = Button(QStringLiteral("清空"), "clearSources");
-    toolbar->addWidget(add); toolbar->addWidget(folder); toolbar->addStretch(); toolbar->addWidget(remove); toolbar->addWidget(clear); layout->addLayout(toolbar);
-    sourceCount_ = Label({}, true); layout->addWidget(sourceCount_); layout->addWidget(makeQueue(true));
-    auto* card = Card();
+QWidget* ArchiveWindow::makeCompressOptions() {
+    auto* card = Card(compact_);
     archiveName_ = Edit("archiveName", QStringLiteral("压缩包名称"));
     Row(card, QStringLiteral("压缩包名称"), {}, archiveName_);
     compressDestination_ = Edit("compressDestination", QStringLiteral("源文件所在目录"));
@@ -474,58 +618,97 @@ QWidget* ArchiveWindow::makeCompressPage() {
     Row(card, QStringLiteral("压缩级别"), {}, level_);
     volume_ = new ComboBox; volume_->setObjectName(QStringLiteral("volumeSize")); volume_->setAccessibleName(QStringLiteral("分卷大小"));
     volume_->setEditable(true); volume_->addItems({QStringLiteral("不分卷"), "100M", "1G", "4G"}); volume_->setMinimumWidth(150);
+    volume_->lineEdit()->setPlaceholderText(volume_->itemText(0));
     Row(card, QStringLiteral("分卷大小"), {}, volume_);
     volume_->setToolTip(QStringLiteral("例如 100M、1G；纯数字按 MB"));
     compressPassword_ = Edit("compressPassword", QStringLiteral("不加密"), true);
-    Row(card, QStringLiteral("加密密码"), {}, compressPassword_, true); layout->addWidget(card);
-    auto* actions = new QHBoxLayout;
-    auto* start = Button(QStringLiteral("开始压缩"), "startCompression", true);
-    actions->addStretch(); actions->addWidget(start); layout->addLayout(actions); layout->addStretch();
-    editable_ << add << folder << remove << clear << card << start;
-    connect(add, &QPushButton::clicked, this, [this] { pickFiles(); });
-    connect(folder, &QPushButton::clicked, this, [this] { pickFiles(true); });
-    connect(remove, &QPushButton::clicked, this, [this] { controller_.remove(sources_->currentRow(), true); });
-    connect(sources_, &QListWidget::currentRowChanged, this, &ArchiveWindow::syncQueueActions);
-    connect(clear, &QPushButton::clicked, this, [this] { controller_.clear(true); });
+    Row(card, QStringLiteral("加密密码"), {}, compressPassword_, true);
     connect(browse, &QPushButton::clicked, this, [this] { pickDestination(true); });
-    connect(start, &QPushButton::clicked, this, [this] { run(ArchiveController::Operation::Compress); });
     connect(archiveName_, &QLineEdit::textEdited, this, [this](const QString& text) { controller_.archiveName = text; controller_.notifyOptions(); });
     connect(compressDestination_, &QLineEdit::textEdited, this, [this](const QString& text) { controller_.compressDestination = text; controller_.notifyOptions(); });
     connect(compressPassword_, &QLineEdit::textEdited, this, [this](const QString& text) { controller_.compressPassword = text; controller_.notifyOptions(); });
     connect(volume_, &QComboBox::currentTextChanged, this, [this](const QString& text) { controller_.volumeSize = text; controller_.notifyOptions(); });
     connect(format_, &QTabBar::currentChanged, this, [this](int index) { if (synchronizing_) return; controller_.compression.format = index ? L"zip" : L"7z"; controller_.notifyOptions(); });
     connect(level_, &QTabBar::currentChanged, this, [this](int index) { if (synchronizing_) return; controller_.compression.level = index == 0 ? 1 : index == 1 ? 5 : 9; controller_.notifyOptions(); });
-    return page;
+    return card;
 }
 
 QWidget* ArchiveWindow::makeTasksPage() {
     QVBoxLayout* layout; auto* page = Page(layout, "tasksPage");
-    auto* toolbar = new QHBoxLayout; taskCount_ = Label({}, true); toolbar->addWidget(taskCount_); toolbar->addStretch();
-    auto* open = Button(QStringLiteral("打开输出文件夹"), "openOutput"); toolbar->addWidget(open); layout->addLayout(toolbar);
+    if (compact_) layout->setSpacing(8);
+    pause_ = Button(QStringLiteral("暂停"), "pauseTask");
+    cancel_ = Button(QStringLiteral("取消"), "cancelTask");
+    if (!compact_) {
+        auto* progressCard = Card();
+        auto* body = static_cast<QVBoxLayout*>(progressCard->layout());
+        body->setContentsMargins(12, 8, 12, 10);
+        body->setSpacing(10);
+        auto* header = new QHBoxLayout;
+        taskState_ = Label(QStringLiteral("等待任务"), false, true);
+        taskState_->setWordWrap(true);
+        header->addWidget(taskState_, 1);
+        header->addWidget(pause_);
+        header->addWidget(cancel_);
+        body->addLayout(header);
+        progress_ = new QProgressBar;
+        progress_->setObjectName(QStringLiteral("taskProgress"));
+        progress_->setTextVisible(false);
+        progress_->setFixedHeight(6);
+        body->addWidget(progress_);
+
+        auto* metrics = new QHBoxLayout;
+        metrics->setSpacing(8);
+        auto metric = [&](const QString& title, QLabel*& value) {
+            auto* column = new QVBoxLayout;
+            column->setSpacing(3);
+            column->addWidget(Label(title, true));
+            value = Label({}, false, true);
+            value->setProperty("statValue", true);
+            value->setAccessibleName(title);
+            column->addWidget(value);
+            metrics->addLayout(column, 1);
+        };
+        metric(QStringLiteral("任务"), jobs_);
+        metric(QStringLiteral("已处理"), processed_);
+        metric(QStringLiteral("速度"), speed_);
+        metric(QStringLiteral("进度"), percent_);
+        chart_ = new SpeedChart(controller_);
+        body->addLayout(metrics);
+        body->addWidget(chart_);
+        layout->addWidget(progressCard);
+    }
+
+    auto* toolbar = new QHBoxLayout;
+    taskFilter_ = Segments("taskFilter", {QStringLiteral("全部"), QStringLiteral("成功"), QStringLiteral("失败")});
+    taskFilter_->setAccessibleName(QStringLiteral("按任务结果筛选"));
+    toolbar->addWidget(taskFilter_);
+    toolbar->addStretch();
+    if (compact_) {
+        toolbar->setSpacing(6);
+        toolbar->addWidget(pause_);
+        toolbar->addWidget(cancel_);
+    }
+    auto* open = Button(compact_ ? QStringLiteral("打开目录") : QStringLiteral("打开输出文件夹"), "openOutput");
+    toolbar->addWidget(open);
+    layout->addLayout(toolbar);
+    connect(taskFilter_, &QTabBar::currentChanged, this, [this] { refreshTasks(); });
     connect(open, &QPushButton::clicked, this, &ArchiveWindow::openOutput);
     auto* card = new QFrame; card->setProperty("statModule", true);
     auto* rows = new QVBoxLayout(card); rows->setContentsMargins(1, 1, 1, 1);
+    card->setMinimumHeight(QueueRowHeight + 4);
+    card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     taskQueue_ = new QStackedWidget;
     taskQueue_->addWidget(Empty(QStringLiteral("暂无任务")));
-    tasks_ = new RoundedArchiveList; tasks_->setObjectName(QStringLiteral("taskList")); tasks_->setItemDelegate(new ArchiveDelegate(tasks_));
+    tasks_ = new RoundedArchiveList; tasks_->setObjectName(QStringLiteral("taskList")); tasks_->setItemDelegate(new ArchiveDelegate(tasks_, &controller_));
     tasks_->setFrameShape(QFrame::NoFrame);
-    tasks_->setUniformItemSizes(true); tasks_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    taskQueue_->addWidget(tasks_); rows->addWidget(taskQueue_); layout->addWidget(card);
-    connect(tasks_, &QListWidget::itemDoubleClicked, this, [this] { openOutput(); });
+    tasks_->setUniformItemSizes(true);
+    tasks_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tasks_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    taskQueue_->addWidget(tasks_); rows->addWidget(taskQueue_); layout->addWidget(card, 1);
+    taskQueue_->addWidget(Empty(QStringLiteral("暂无成功记录")));
+    taskQueue_->addWidget(Empty(QStringLiteral("暂无失败记录")));
+    connect(tasks_, &QListWidget::itemActivated, this, [this] { openOutput(); });
     connect(tasks_, &QListWidget::currentRowChanged, this, &ArchiveWindow::syncOutputAction);
-    auto* metrics = Card(); auto* grid = new QHBoxLayout; grid->setContentsMargins(14, 12, 14, 12); grid->setSpacing(16);
-    auto metric = [&](const QString& title, QLabel*& value) {
-        auto* column = new QVBoxLayout; column->setSpacing(5); column->addWidget(Label(title, true));
-        value = Label(QStringLiteral("—"), false, true); value->setProperty("statValue", true); column->addWidget(value); grid->addLayout(column, 1);
-    };
-    metric(QStringLiteral("任务"), jobs_); metric(QStringLiteral("已处理"), processed_); metric(QStringLiteral("速度"), speed_); metric(QStringLiteral("进度"), percent_);
-    static_cast<QVBoxLayout*>(metrics->layout())->addLayout(grid); layout->addWidget(metrics);
-    auto* graphCard = Card(); auto* body = static_cast<QVBoxLayout*>(graphCard->layout()); body->setContentsMargins(14, 10, 14, 14); body->setSpacing(10);
-    auto* header = new QHBoxLayout; taskState_ = Label(QStringLiteral("等待任务"), false, true); header->addWidget(taskState_); header->addStretch();
-    pause_ = Button(QStringLiteral("暂停"), "pauseTask"); cancel_ = Button(QStringLiteral("取消"), "cancelTask"); header->addWidget(pause_); header->addWidget(cancel_); body->addLayout(header);
-    chart_ = new SpeedChart(controller_); body->addWidget(chart_);
-    progress_ = new QProgressBar; progress_->setObjectName(QStringLiteral("taskProgress")); progress_->setRange(0, 1000); progress_->setValue(0);
-    progress_->setTextVisible(false); progress_->setFixedHeight(6); body->addWidget(progress_); layout->addWidget(graphCard); layout->addStretch();
     connect(pause_, &QPushButton::clicked, &controller_, &ArchiveController::togglePause);
     connect(cancel_, &QPushButton::clicked, &controller_, &ArchiveController::cancel);
     return page;
@@ -718,6 +901,7 @@ void ArchiveWindow::navigate(const QString& requested) {
     shell_->search->setPlaceholderText(page == "passwords" ? QStringLiteral("查找密码") : QStringLiteral("查找设置"));
     shell_->search->setAccessibleName(shell_->search->placeholderText());
     syncStatus();
+    if (page_ == "tasks") syncProgress();
     filterSettings();
 }
 QWidget* ArchiveWindow::pageWidget(int index) const { return shell_->pages->widget(index); }
@@ -741,11 +925,14 @@ void ArchiveWindow::pickDestination(bool compression) {
 }
 void ArchiveWindow::refreshQueues() {
     const int archiveRow = archives_->currentRow(), sourceRow = sources_->currentRow();
-    archives_->clear(); sources_->clear();
+    const QSignalBlocker archiveSignals(archives_), sourceSignals(sources_);
+    archives_->clear();
+    QSet<QString> associated;
+    for (const auto& path : controller_.associatedInputFiles) associated.insert(path.toCaseFolded());
     for (const auto& plan : controller_.archives) {
         QString format = plan.format == L"rar5" ? QStringLiteral("rar") : Q(plan.format);
         QString detail; QColor ink = theme::MutedColor(this);
-        if (controller_.associatedInputFiles.contains(Q(plan.input), Qt::CaseInsensitive)) { detail = QStringLiteral("已关联为内层 ZIP 分卷，随主包统一处理"); format = QStringLiteral("卷"); }
+        if (!associated.isEmpty() && associated.contains(Q(plan.input).toCaseFolded())) { detail = QStringLiteral("已关联为内层 ZIP 分卷，随主包统一处理"); format = QStringLiteral("卷"); }
         else if (!plan.error.empty()) { detail = Q(plan.error); ink = QColor(theme::Error); }
         else {
             detail = Q(FormatBytes(plan.size)) + " · " + (plan.split ? QStringLiteral("%1 卷 · 已归组").arg(plan.volumes.size()) : QStringLiteral("已识别 %1").arg(format));
@@ -757,28 +944,86 @@ void ArchiveWindow::refreshQueues() {
     for (const auto& group : controller_.mediaInputs) {
         AddItem(archives_, group.name, QStringLiteral("%1 个媒体文件 · 复制、校验并分类").arg(group.files.size()), QStringLiteral("媒体"), theme::MutedColor(this), group.directory);
     }
-    for (const auto& path : controller_.sources) {
+    int kept = 0;
+    while (kept < sources_->count() && kept < controller_.sources.size() &&
+           sources_->item(kept)->data(Path).toString() == controller_.sources[kept]) ++kept;
+    while (sources_->count() > kept) delete sources_->takeItem(sources_->count() - 1);
+    for (auto i = kept; i < controller_.sources.size(); ++i) {
+        const auto& path = controller_.sources[i];
         QFileInfo file(path);
         AddItem(sources_, file.fileName(), QDir::toNativeSeparators(file.absolutePath()), file.isDir() ? QStringLiteral("目录") : QStringLiteral("文件"), theme::MutedColor(this), path);
     }
     archives_->setCurrentRow(std::min(std::max(0, archiveRow), archives_->count() - 1));
     sources_->setCurrentRow(std::min(std::max(0, sourceRow), sources_->count() - 1));
     archiveQueue_->setCurrentIndex(archives_->count() ? 1 : 0); sourceQueue_->setCurrentIndex(sources_->count() ? 1 : 0);
-    auto queueHeight = [this](int count) { return count ? std::min(count, compact_ ? 3 : 4) * 66 : compact_ ? 132 : 164; };
-    archiveQueue_->setFixedHeight(queueHeight(archives_->count())); sourceQueue_->setFixedHeight(queueHeight(sources_->count()));
-    archiveCount_->setText(QStringLiteral("压缩包 %1 组 · 媒体 %2 组 · 辅助文件 %3 个")
-        .arg(controller_.archives.size()).arg(controller_.mediaInputs.size()).arg(controller_.ignoredInputFiles.size()));
-    sourceCount_->setText(QStringLiteral("文件 · %1 个输入项目").arg(sources_->count()));
-    archiveCount_->setVisible(archives_->count() || !controller_.ignoredInputFiles.isEmpty());
+    QStringList summary;
+    if (!controller_.archives.empty()) summary << QStringLiteral("压缩包 %1 组").arg(controller_.archives.size());
+    if (!controller_.mediaInputs.isEmpty()) summary << QStringLiteral("媒体 %1 组").arg(controller_.mediaInputs.size());
+    if (!controller_.ignoredInputFiles.isEmpty()) summary << QStringLiteral("已忽略 %1 个辅助文件").arg(controller_.ignoredInputFiles.size());
+    archiveCount_->setText(summary.join(QStringLiteral(" · ")));
+    sourceCount_->setText(QStringLiteral("共 %1 个输入项目").arg(sources_->count()));
     sourceCount_->setVisible(sources_->count() > 0);
     syncQueueActions();
 }
-void ArchiveWindow::refreshTasks() {
-    const int row = tasks_->currentRow(); tasks_->clear();
-    for (const auto& task : controller_.tasks) AddItem(tasks_, task.name, task.detail, task.success ? QStringLiteral("✓") : QStringLiteral("!"), QColor(task.success ? theme::Success : theme::Error), task.output);
-    tasks_->setCurrentRow(row < 0 ? tasks_->count() - 1 : std::min(row, tasks_->count() - 1)); taskQueue_->setCurrentIndex(tasks_->count() ? 1 : 0);
-    taskQueue_->setFixedHeight(tasks_->count() ? std::min(tasks_->count(), compact_ ? 3 : 4) * 66 : compact_ ? 126 : 154);
-    taskCount_->setText(QStringLiteral("本次会话 · %1 条记录").arg(tasks_->count()));
+void ArchiveWindow::refreshTasks(const QSet<int>& rows) {
+    const int count = controller_.taskCount();
+    const int filter = taskFilter_->currentIndex();
+    const QSignalBlocker block(tasks_);
+    int selected = tasks_->currentRow();
+    const bool follow = selected < 0 || selected == tasks_->count() - 1 || runningRows_.contains(selected);
+    int waiting = -1;
+    while (tasks_->count() > count) {
+        runningRows_.remove(tasks_->count() - 1);
+        delete tasks_->takeItem(tasks_->count() - 1);
+    }
+    const int oldCount = tasks_->count();
+    auto update = [&](int row) {
+        const auto& task = controller_.taskAt(row);
+        auto* item = tasks_->item(row);
+        if (!item) item = new QListWidgetItem(tasks_);
+        const bool hidden = (filter == 1 && !task.succeeded()) || (filter == 2 && !task.failed());
+        if (item->isHidden() != hidden) item->setHidden(hidden);
+        if (rows.isEmpty() && !tasksPending_ && row < oldCount) return;
+        const auto label = ResultLabel(task);
+        const auto& detail = task.failureReason.isEmpty() ? task.detail : task.failureReason;
+        QString name = task.name;
+        if (task.depth > 1 && !task.rootInput.isEmpty()) name.prepend(QFileInfo(task.rootInput).fileName() + QStringLiteral("  ›  "));
+        item->setText(name);
+        item->setData(Badge, label.text);
+        item->setData(Ink, label.color);
+        item->setData(Path, task.output);
+        item->setData(RunningTask, task.stage == ArchiveTask::Stage::Running);
+        item->setData(Qt::AccessibleDescriptionRole, label.text + ' ' + detail);
+        QStringList info{task.input.isEmpty() ? task.name : task.input, label.text, task.detail, task.output};
+        if (!task.failureReason.isEmpty() && !task.detail.contains(task.failureReason)) info.insert(2, task.failureReason);
+        if (task.depth > 1) info.prepend(task.rootInput);
+        info.removeAll(QString{});
+        item->setToolTip(info.join('\n'));
+        if (task.stage == ArchiveTask::Stage::Running) runningRows_.insert(row);
+        else runningRows_.remove(row);
+        if (waiting < 0 && task.stage == ArchiveTask::Stage::Waiting) waiting = row;
+    };
+    if (rows.isEmpty() || tasksPending_) {
+        for (int row = 0; row < oldCount; ++row) update(row);
+    } else {
+        for (int row : rows) if (row < oldCount) update(row);
+    }
+    for (int row = oldCount; row < count; ++row) update(row);
+    tasksPending_ = false;
+    taskFilter_->setTabText(0, QStringLiteral("全部 %1").arg(count));
+    taskFilter_->setTabText(1, QStringLiteral("成功 %1").arg(controller_.successes()));
+    taskFilter_->setTabText(2, QStringLiteral("失败 %1").arg(controller_.failures()));
+    const int visible = filter == 1 ? controller_.successes() : filter == 2 ? controller_.failures() : count;
+    if (!visible) selected = -1;
+    else if (follow || selected >= count || tasks_->item(selected)->isHidden()) {
+        selected = count - 1;
+        if (filter) {
+            while (selected >= 0 && tasks_->item(selected)->isHidden()) --selected;
+        } else if (!runningRows_.isEmpty()) selected = *std::min_element(runningRows_.begin(), runningRows_.end());
+        else if (waiting >= 0) selected = waiting;
+    }
+    if (tasks_->currentRow() != selected) tasks_->setCurrentRow(selected);
+    taskQueue_->setCurrentIndex(visible ? 1 : filter ? filter + 1 : 0);
     syncOutputAction();
 }
 void ArchiveWindow::syncOptions() {
@@ -787,8 +1032,10 @@ void ArchiveWindow::syncOptions() {
     auto text = [](QLineEdit* edit, const QString& value) { if (edit->text() != value) { QSignalBlocker block(edit); edit->setText(value); } };
     text(extractDestination_, controller_.extractDestination); text(compressDestination_, controller_.compressDestination);
     text(extractPassword_, controller_.extractPassword); text(compressPassword_, controller_.compressPassword); text(archiveName_, controller_.archiveName);
-    const QString volume = controller_.volumeSize.isEmpty() ? QStringLiteral("不分卷") : controller_.volumeSize;
-    if (volume_->currentText() != volume) { QSignalBlocker block(volume_); volume_->setCurrentText(volume); }
+    if (volume_->currentText() != controller_.volumeSize) {
+        QSignalBlocker block(volume_);
+        volume_->setCurrentText(controller_.volumeSize);
+    }
     auto segment = [](desktop::SegmentedTabBar* tabs, int index) { if (tabs->currentIndex() != index) tabs->setCurrentIndex(index); };
     segment(format_, controller_.compression.format == L"zip" ? 1 : 0);
     segment(level_, controller_.compression.level == 1 ? 0 : controller_.compression.level == 9 ? 2 : 1);
@@ -815,6 +1062,11 @@ void ArchiveWindow::syncBusy() {
     syncPasswordActions();
     syncUpdates();
     syncStatus();
+    if (compact_) {
+        pause_->setVisible(controller_.busy());
+        cancel_->setVisible(controller_.busy());
+        findChild<QPushButton*>("openOutput")->setVisible(!controller_.busy());
+    }
     if (controller_.busy()) setDropActive(false);
 }
 void ArchiveWindow::syncQueueActions() {
@@ -836,13 +1088,15 @@ void ArchiveWindow::syncQueueActions() {
     shell_->refresh->setEnabled(idle && archives_->count() > 0);
 }
 void ArchiveWindow::syncOutputAction() {
-    const int selected = tasks_->currentRow();
-    findChild<QPushButton*>("openOutput")->setEnabled(selected >= 0 && selected < controller_.tasks.size()
-        && QFileInfo(controller_.tasks[selected].output).isDir());
+    auto* selected = tasks_->currentItem();
+    findChild<QPushButton*>("openOutput")->setEnabled(selected && QFileInfo(selected->data(Path).toString()).isDir());
 }
 void ArchiveWindow::syncStatus() {
     status_->setText(controller_.status());
-    status_->setVisible(!controller_.status().isEmpty() && (controller_.busy() || (page_ != "general" && page_ != "about")));
+    const bool message = controller_.statusKind() == ArchiveController::StatusKind::Message && !controller_.status().isEmpty();
+    status_->setVisible(message && (controller_.busy() || (page_ != "general" && page_ != "about")));
+    cancelScan_->setVisible(controller_.scanningInputs() && page_ != "tasks");
+    cancelScan_->setEnabled(!controller_.cancelling());
 }
 void ArchiveWindow::syncUpdates() {
     if (!updateStatus_) return;
@@ -861,12 +1115,22 @@ void ArchiveWindow::syncUpdates() {
     if (page_ == "about") filterSettings();
 }
 void ArchiveWindow::syncProgress() {
-    const auto total = controller_.total(), completed = controller_.completed();
+    if (tasks_->isVisible()) {
+        for (int row : std::as_const(runningRows_)) tasks_->update(tasks_->model()->index(row, 0));
+    }
+    pause_->setText(controller_.paused() ? QStringLiteral("继续") : QStringLiteral("暂停"));
+    pause_->setEnabled(controller_.busy() && !controller_.scanningInputs() && !controller_.cancelling()); cancel_->setEnabled(controller_.busy() && !controller_.cancelling());
+    if (compact_) return;
+
+    const auto [completed, total] = controller_.runningProgress();
     const double fraction = total ? std::min(1.0, static_cast<double>(completed) / total) : 0;
-    jobs_->setText(QStringLiteral("%1 / %2").arg(controller_.jobIndex()).arg(controller_.jobCount()));
+    jobs_->setText(controller_.jobCount() ? QStringLiteral("%1 / %2").arg(controller_.jobIndex()).arg(controller_.jobCount()) : QStringLiteral("—"));
     processed_->setText(Q(FormatBytes(completed))); speed_->setText(Q(FormatBytes(static_cast<uint64_t>(controller_.speed()))) + "/s");
-    percent_->setText(QString::number(fraction * 100, 'f', 0) + '%');
+    const bool indeterminate = controller_.busy() && !total;
+    percent_->setText(total ? QString::number(fraction * 100, 'f', 0) + '%' : QStringLiteral("—"));
+    progress_->setRange(0, indeterminate ? 0 : 1000);
     progress_->setValue(static_cast<int>(fraction * 1000));
+    chart_->setVisible(controller_.jobCount() > 0 && !controller_.speedHistory().isEmpty());
     taskState_->setText(controller_.busy() ? controller_.paused() ? QStringLiteral("任务已暂停") : controller_.cancelling() ? QStringLiteral("正在取消…")
         : controller_.scanningInputs() ? QStringLiteral("正在扫描文件和目录")
         : controller_.matchingPassword() ? QStringLiteral("匹配密码 · %1 / %2").arg(controller_.passwordAttempt()).arg(controller_.passwordTotal())
@@ -874,8 +1138,6 @@ void ArchiveWindow::syncProgress() {
         : controller_.organizingMedia() ? QStringLiteral("正在整理视频和图片") : QStringLiteral("正在处理")
         : controller_.tasks.isEmpty() ? QStringLiteral("等待任务") : QStringLiteral("任务结束"));
     if (controller_.busy() && controller_.extractionDepth() && !controller_.cleaningIntermediates() && !controller_.organizingMedia()) taskState_->setText(taskState_->text() + QStringLiteral(" · 第 %1 层").arg(controller_.extractionDepth()));
-    pause_->setText(controller_.paused() ? QStringLiteral("继续") : QStringLiteral("暂停"));
-    pause_->setEnabled(controller_.busy() && !controller_.scanningInputs() && !controller_.cancelling()); cancel_->setEnabled(controller_.busy() && !controller_.cancelling());
 }
 void ArchiveWindow::filterSettings() {
     if (page_ == "passwords") {
@@ -918,11 +1180,12 @@ void ArchiveWindow::run(ArchiveController::Operation operation) {
     if (controller_.start(operation)) navigate(QStringLiteral("tasks"));
 }
 void ArchiveWindow::openOutput() {
-    const int index = tasks_->currentRow();
-    if (index < 0 || index >= controller_.tasks.size() || !QFileInfo(controller_.tasks[index].output).isDir()) {
+    auto* selected = tasks_->currentItem();
+    const auto output = selected ? selected->data(Path).toString() : QString{};
+    if (!QFileInfo(output).isDir()) {
         controller_.setStatus(QStringLiteral("请选择有输出目录的任务")); return;
     }
-    QDesktopServices::openUrl(QUrl::fromLocalFile(controller_.tasks[index].output));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(output));
 }
 void ArchiveWindow::closeEvent(QCloseEvent* event) {
     if (!compact_) controller_.saveWindowGeometry(saveGeometry());
@@ -971,6 +1234,8 @@ bool ArchiveWindow::event(QEvent* event) {
 }
 void ArchiveWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    if (tasksPending_) refreshTasks();
+    syncProgress();
     alignPages();
     if (QGuiApplication::platformName() != "windows") return;
     BOOL dark = TRUE; DWORD corners = 2; COLORREF color = RGB(26, 26, 30);
@@ -991,7 +1256,7 @@ void ArchiveWindow::alignPages() {
         const int gutter = scroll->verticalScrollBar()->sizeHint().width();
         scroll->widget()->layout()->setContentsMargins(inset, 2, std::max(0, inset - gutter), compact_ ? 8 : 12);
     }
-    if (status_) status_->setContentsMargins(inset, 6, inset, 10);
+    if (footer_) footer_->setContentsMargins(inset, 0, inset, 0);
 }
 void ArchiveWindow::toggleAtTray(const QRect& trayGeometry) {
     if (isVisible()) { hide(); return; }

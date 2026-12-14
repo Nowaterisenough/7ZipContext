@@ -15,4 +15,5 @@ struct MediaOrganizationResult {
     uint64_t removedBytes = 0;
 };
 MediaOrganizationResult OrganizeExtractedMedia(const QString& outputRoot, const IntermediateArchive& generated,
-                                              const QStringList& generatedDirectories, ProgressCallback progress = {});
+                                              const QStringList& generatedDirectories, ProgressCallback progress = {},
+                                              const QHash<QString, MediaType>& detected = {});

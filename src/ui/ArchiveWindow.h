@@ -8,12 +8,14 @@
 
 class QApplication;
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
+class QVBoxLayout;
 class SpeedChart;
 namespace desktop { class MagpieShell; class SegmentedTabBar; }
 
@@ -41,16 +43,20 @@ protected:
     void showEvent(QShowEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 private:
-    QWidget* makeExtractPage();
-    QWidget* makeCompressPage();
+    QWidget* makeInputPage(bool compress);
+    QWidget* makeQuickPassword();
+    QWidget* makeExtractOptions();
+    QWidget* makeCompressOptions();
     QWidget* makeTasksPage();
     QWidget* makePasswordsPage();
     QWidget* makeSettingsPage(bool about);
-    QWidget* makeQueue(bool sources);
+    void addQueue(QVBoxLayout* layout, bool sources);
     void pickFiles(bool folder = false);
     void pickDestination(bool compression);
     void refreshQueues();
-    void refreshTasks();
+    void refreshTasks(const QSet<int>& rows = {});
+    bool tasksPending_ = false;
+    QSet<int> runningRows_;
     void syncOptions();
     void syncBusy();
     void syncQueueActions();
@@ -73,17 +79,19 @@ private:
     QString page_ = QStringLiteral("extract");
     qint64 dismissedAt_ = 0;
     desktop::MagpieShell* shell_ = nullptr;
+    QHBoxLayout* footer_ = nullptr;
     QLabel* status_ = nullptr;
     QListWidget *archives_ = nullptr, *sources_ = nullptr, *tasks_ = nullptr;
     QStackedWidget *archiveQueue_ = nullptr, *sourceQueue_ = nullptr, *taskQueue_ = nullptr;
-    QLabel *archiveCount_ = nullptr, *sourceCount_ = nullptr, *taskCount_ = nullptr;
+    QLabel *archiveCount_ = nullptr, *sourceCount_ = nullptr;
+    desktop::SegmentedTabBar* taskFilter_ = nullptr;
     QLineEdit *extractDestination_ = nullptr, *compressDestination_ = nullptr;
     QLineEdit *extractPassword_ = nullptr, *compressPassword_ = nullptr, *archiveName_ = nullptr;
     QComboBox* volume_ = nullptr;
     desktop::SegmentedTabBar *format_ = nullptr, *level_ = nullptr, *extractMode_ = nullptr;
     desktop::SegmentedTabBar *hideOnBlur_ = nullptr, *rememberGeometry_ = nullptr, *autoNested_ = nullptr;
     QList<QWidget*> editable_;
-    QPushButton *pause_ = nullptr, *cancel_ = nullptr;
+    QPushButton *pause_ = nullptr, *cancel_ = nullptr, *cancelScan_ = nullptr;
     QLabel *taskState_ = nullptr, *processed_ = nullptr, *speed_ = nullptr, *percent_ = nullptr, *jobs_ = nullptr;
     QProgressBar* progress_ = nullptr;
     SpeedChart* chart_ = nullptr;

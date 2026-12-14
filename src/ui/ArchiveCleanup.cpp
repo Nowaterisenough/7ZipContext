@@ -91,10 +91,20 @@ bool MoveGeneratedFile(const IntermediateFile& file, const QString& destination,
 
 IntermediateArchive TrackIntermediateArchive(const ArchivePlan& plan, const QStringList& produced,
                                             const QString& outputRoot, const QStringList& originalInputs) {
+    return TrackArchiveParts(plan, ArchivePathKeys(produced), outputRoot, ArchivePathKeys(originalInputs));
+}
+
+QSet<QString> ArchivePathKeys(const QStringList& paths) {
+    QSet<QString> keys;
+    keys.reserve(paths.size());
+    for (const auto& path : paths) keys.insert(Key(path));
+    return keys;
+}
+
+IntermediateArchive TrackArchiveParts(const ArchivePlan& plan, const QSet<QString>& allowed,
+                                      const QString& outputRoot, const QSet<QString>& protectedPaths) {
     IntermediateArchive result;
-    QSet<QString> allowed, protectedPaths, seen;
-    for (const auto& path : produced) allowed.insert(Key(path));
-    for (const auto& path : originalInputs) protectedPaths.insert(Key(path));
+    QSet<QString> seen;
     FileHandle root(CreateFileW(NativePath(outputRoot.toStdWString()).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
     const auto rootPath = FinalPath(root.get());

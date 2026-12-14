@@ -1,6 +1,7 @@
 #pragma once
 #include "ArchivePlan.h"
 #include "SevenZipCore.h"
+#include "NestedArchives.h"
 #include <QList>
 #include <QStringList>
 
@@ -10,8 +11,9 @@ struct DiscoveredInputs {
     QList<MediaInputGroup> media;
     QStringList ignored, files;
     bool cancelled = false;
+    ScanCache cache;
 };
-DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progress = {});
+DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progress = {}, ScanCache cache = {});
 
 struct MediaInputResult {
     bool success = false;
