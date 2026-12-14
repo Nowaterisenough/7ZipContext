@@ -1,5 +1,5 @@
 #include "ArchiveController.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
 #include "ArchivePasswords.h"
 #include "NestedArchives.h"
 #include "ArchiveCleanup.h"
@@ -515,7 +515,9 @@ bool ArchiveController::start(Operation operation, int selected) {
     emit busyChanged(); publishTasks(static_cast<int>(tasks.size())); emit progressChanged(); timer_.start();
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread([this, operation, action, selected, compress, plans, inputs, settings, destination, name, secret, separate, lists, matches, useLists, nested, sortMedia, media, relatedInputs] {
+#ifdef _WIN32
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
         Result result;
         result.extraction = operation == Operation::Extract;
         auto progress = [this](uint64_t completed, uint64_t total) {
@@ -529,7 +531,7 @@ bool ArchiveController::start(Operation operation, int selected) {
                 jobIndex_ = 1;
                 fs::path folder = destination.isEmpty() ? fs::path(inputs.first().toStdWString()).parent_path() : fs::path(destination.toStdWString());
                 fs::path filename(name.toStdWString());
-                if (_wcsicmp(filename.extension().c_str(), (L"." + settings.format).c_str()) != 0) filename += L"." + settings.format;
+                if (CompareNames(filename.extension().wstring().c_str(), (L"." + settings.format).c_str()) != 0) filename += L"." + settings.format;
                 std::vector<std::wstring> sources;
                 for (const auto& path : inputs) sources.push_back(path.toStdWString());
                 bool ok = core.Compress(sources, (folder / filename).wstring(), settings, progress);
@@ -901,7 +903,9 @@ bool ArchiveController::start(Operation operation, int selected) {
         } catch (const std::exception&) {
             result.tasks.append({QStringLiteral("任务失败"), QStringLiteral("文件访问失败，请检查路径、权限和可用空间"), {}, false});
         }
+#ifdef _WIN32
         CoUninitialize();
+#endif
         QMetaObject::invokeMethod(this, [this, result = std::move(result)]() mutable { finish(std::move(result)); }, Qt::QueuedConnection);
     });
     return true;

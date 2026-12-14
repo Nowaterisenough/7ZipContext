@@ -840,10 +840,12 @@ private slots:
         int calls = 0;
         QVERIFY(!DeleteIntermediateArchive(tracked, [&](uint64_t, uint64_t) { return ++calls < 3; }).success);
         QCOMPARE(Read(first), QByteArray("part-one")); QCOMPARE(Read(second), QByteArray("part-two"));
+#ifdef Q_OS_WIN
         HANDLE locked = CreateFileW(second.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(locked != INVALID_HANDLE_VALUE);
         const auto blocked = DeleteIntermediateArchive(tracked); CloseHandle(locked);
         QVERIFY(!blocked.success); QVERIFY(QFileInfo::exists(first)); QVERIFY(QFileInfo::exists(second));
+#endif
         QVERIFY(Write(second, "modified-part-two"));
         QVERIFY(!DeleteIntermediateArchive(tracked).success);
         QCOMPARE(Read(first), QByteArray("part-one")); QCOMPARE(Read(second), QByteArray("modified-part-two"));

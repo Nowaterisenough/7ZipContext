@@ -1,7 +1,11 @@
 // SevenZipCore.h - 7-Zip functionality wrapper
 #pragma once
 
+#ifdef __APPLE__
+#include "Common/MyWindows.h"
+#else
 #include <Windows.h>
+#endif
 #include <string>
 #include <vector>
 #include <functional>

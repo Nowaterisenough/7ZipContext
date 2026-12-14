@@ -1,11 +1,13 @@
 // SevenZipCore.cpp - 7-Zip functionality wrapper implementation
 #include "SevenZipCore.h"
 #include "ArchivePlan.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
 
+#ifdef _WIN32
 #include <Windows.h>
 #include <PropIdl.h>
 #include <shlwapi.h>
+#endif
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -66,6 +68,12 @@ STDAPI CreateObject(const GUID *clsid, const GUID *iid, void **outObject);
 // Helper: Create directory recursively
 //////////////////////////////////////////////////////////////////////////////
 
+#ifdef __APPLE__
+#include "macos/ArchiveStreams.h"
+constexpr HRESULT E_ACCESSDENIED = HRESULT_FROM_WIN32(EACCES);
+static void PropVariantInit(PROPVARIANT* value) { *value = {}; }
+static void PropVariantClear(PROPVARIANT* value) { VariantClear(value); }
+#else
 static void CreateDirectoryRecursive(const std::wstring& input) {
     const auto path = NativePath(input);
     size_t pos = 0;
@@ -145,6 +153,7 @@ private:
 // Extract Callback
 //////////////////////////////////////////////////////////////////////////////
 
+#endif
 class CExtractCallback :
     public IArchiveExtractCallback,
     public ICryptoGetTextPassword,
@@ -221,8 +230,9 @@ public:
         std::wstring itemPath = (prop.vt == VT_BSTR) ? prop.bstrVal : L"";
         PropVariantClear(&prop);
         if (itemPath.empty()) itemPath = L"content";
-        std::replace(itemPath.begin(), itemPath.end(), L'/', L'\\');
-        while (itemPath.size() > 1 && itemPath.back() == L'\\') itemPath.pop_back();
+        constexpr wchar_t separator = std::filesystem::path::preferred_separator;
+        std::replace(itemPath.begin(), itemPath.end(), separator == L'/' ? L'\\' : L'/', separator);
+        while (itemPath.size() > 1 && itemPath.back() == separator) itemPath.pop_back();
         std::filesystem::path relative(itemPath);
         if (relative.is_absolute() || relative.has_root_name() || itemPath.find(L':') != std::wstring::npos)
             return E_ACCESSDENIED;
@@ -246,6 +256,24 @@ public:
         bool isDir = (prop.vt == VT_BOOL && prop.boolVal != VARIANT_FALSE);
         PropVariantClear(&prop);
 
+#ifdef __APPLE__
+        namespace fs = std::filesystem;
+        const auto root = NativePath(m_outDir);
+        auto current = root;
+        for (const auto& part : relative) {
+            current /= part;
+            std::error_code ec;
+            if (fs::is_symlink(current, ec)) return E_ACCESSDENIED;
+        }
+        const auto fullPath = current.wstring();
+        if (isDir) {
+            std::error_code ec;
+            fs::create_directories(current, ec);
+            if (!ec) return S_OK;
+            m_outputError = L"无法创建输出目录";
+            return E_FAIL;
+        }
+#else
         std::wstring fullPath = m_outDir;
         if (!fullPath.empty() && fullPath.back() != L'\\') {
             fullPath += L'\\';
@@ -269,12 +297,13 @@ public:
             return E_FAIL;
         }
 
+#endif
         // Create output stream
         CSimpleOutFileStream* stream = new CSimpleOutFileStream();
         stream->AddRef();
         if (!stream->Create(fullPath.c_str(), false)) {
             const DWORD error = GetLastError();
-            m_outputError = L"无法创建输出文件（Windows 错误 " + std::to_wstring(error) + L"；已有文件不会覆盖）";
+            m_outputError = L"无法创建输出文件（系统错误 " + std::to_wstring(error) + L"；已有文件不会覆盖）";
             stream->Release();
             return HRESULT_FROM_WIN32(error);
         }
@@ -320,6 +349,7 @@ private:
 // Simple Input File Stream (minimal implementation for compression)
 //////////////////////////////////////////////////////////////////////////////
 
+#ifdef _WIN32
 class CSimpleInFileStream :
     public ISequentialInStream,
     public CMyUnknownImp
@@ -567,6 +597,7 @@ private:
 // Update Callback for Compression
 //////////////////////////////////////////////////////////////////////////////
 
+#endif
 class CUpdateCallback :
     public IArchiveUpdateCallback,
     public ICryptoGetTextPassword2,
@@ -589,6 +620,29 @@ public:
         , m_refCount(0)
     {
         m_password = password;
+#ifdef __APPLE__
+        namespace fs = std::filesystem;
+        for (const auto& source : srcPaths) {
+            const auto root = NativePath(source).lexically_normal();
+            const auto add = [&](const fs::path& path) {
+                FileItem item{};
+                item.fullPath = path.wstring();
+                item.relativePath = path.lexically_relative(root.parent_path()).wstring();
+                struct stat st{};
+                if (lstat(path.c_str(), &st) || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
+                    throw std::runtime_error("Unsupported source file");
+                item.isDir = S_ISDIR(st.st_mode);
+                item.attrib = item.isDir ? 16 : 32;
+                item.size = item.isDir ? 0 : st.st_size;
+                const UInt64 stamp = (st.st_mtimespec.tv_sec + 11644473600LL) * 10000000ULL + st.st_mtimespec.tv_nsec / 100;
+                item.mtime = {DWORD(stamp), DWORD(stamp >> 32)};
+                m_total += item.size;
+                m_files.push_back(std::move(item));
+            };
+            add(root);
+            if (fs::is_directory(root)) for (const auto& child : fs::recursive_directory_iterator(root)) add(child.path());
+        }
+#else
         // Enumerate all files
         for (const auto& srcPath : srcPaths) {
             std::wstring name = GetFileName(srcPath);
@@ -619,6 +673,7 @@ public:
                 m_total += item.size;
             }
         }
+#endif
     }
 
     UInt32 GetItemCount() const { return (UInt32)m_files.size(); }
@@ -739,6 +794,7 @@ private:
     UInt64 m_completed;
     ULONG m_refCount;
 
+#ifdef _WIN32
     std::wstring GetFileName(const std::wstring& path) {
         size_t pos = path.find_last_of(L"\\/");
         return (pos != std::wstring::npos) ? path.substr(pos + 1) : path;
@@ -796,6 +852,7 @@ private:
 
         FindClose(hFind);
     }
+#endif
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -852,17 +909,17 @@ IOutArchive* SevenZipCore::CreateOutArchive(const GUID& formatId) {
 
 const GUID* SevenZipCore::GetFormatForExtension(const std::wstring& ext) {
     for (const auto& fmt : m_formats) {
-        if (_wcsicmp(ext.c_str(), fmt.extension.c_str()) == 0) {
+        if (CompareNames(ext.c_str(), fmt.extension.c_str()) == 0) {
             return &fmt.classId;
         }
     }
     // Handle compound extensions
-    if (_wcsicmp(ext.c_str(), L".tgz") == 0 ||
-        _wcsicmp(ext.c_str(), L".tar.gz") == 0) {
+    if (CompareNames(ext.c_str(), L".tgz") == 0 ||
+        CompareNames(ext.c_str(), L".tar.gz") == 0) {
         return &CLSID_CFormatGZip;
     }
-    if (_wcsicmp(ext.c_str(), L".tbz2") == 0 ||
-        _wcsicmp(ext.c_str(), L".tar.bz2") == 0) {
+    if (CompareNames(ext.c_str(), L".tbz2") == 0 ||
+        CompareNames(ext.c_str(), L".tar.bz2") == 0) {
         return &CLSID_CFormatBZip2;
     }
     return nullptr;
@@ -871,7 +928,7 @@ const GUID* SevenZipCore::GetFormatForExtension(const std::wstring& ext) {
 const GUID* SevenZipCore::DetectFormat(const std::wstring& path) {
     const auto plan = InspectArchive(path);
     for (const auto& format : m_formats) {
-        if (_wcsicmp(plan.format.c_str(), format.name.c_str()) == 0 ||
+        if (CompareNames(plan.format.c_str(), format.name.c_str()) == 0 ||
             L"." + plan.format == format.extension) {
             if (plan.format == L"rar5") return &CLSID_CFormatRar5;
             return &format.classId;
@@ -890,7 +947,12 @@ bool SevenZipCore::OpenArchive(const ArchivePlan& plan, const std::wstring& pass
     if (progress && !progress(0, 0)) { m_error = L"已取消"; return false; }
     if (!plan.error.empty()) { m_error = plan.error; return false; }
     if (plan.concatenated) {
+#ifdef __APPLE__
+        auto stream = new CFullInFileStream;
+        stream->AddRef();
+#else
         auto stream = new CVolumeInStream;
+#endif
         if (!stream->Open(plan.volumes, plan.dataOffset, plan.dataSize)) { stream->Release(); m_error = L"无法读取分卷"; return false; }
         m_inStream = stream;
     } else {
@@ -901,7 +963,7 @@ bool SevenZipCore::OpenArchive(const ArchivePlan& plan, const std::wstring& pass
     }
     const GUID* detected = nullptr;
     for (const auto& format : m_formats) {
-        if (_wcsicmp(plan.format.c_str(), format.name.c_str()) == 0 || L"." + plan.format == format.extension) {
+        if (CompareNames(plan.format.c_str(), format.name.c_str()) == 0 || L"." + plan.format == format.extension) {
             detected = plan.format == L"rar5" ? &CLSID_CFormatRar5 : &format.classId; break;
         }
     }
@@ -1084,7 +1146,13 @@ bool SevenZipCore::Extract(const std::wstring& outDir,
     const auto outputError = callback->OutputError();
     const auto structuralError = callback->StructuralError();
     m_passwordIndependentFailure = !structuralError.empty() || !outputError.empty() ||
-        hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_DISK_FULL);
+        hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(
+#ifdef __APPLE__
+            ENOSPC
+#else
+            ERROR_DISK_FULL
+#endif
+        );
     callback->Release();
     if (!success) {
         if (hr == E_ABORT) m_error = L"已取消";
@@ -1136,16 +1204,24 @@ bool SevenZipCore::Compress(const std::vector<std::wstring>& sources,
         if (ec || !fs::exists(src, ec) || !names.insert(fold(src.filename().wstring())).second) {
             m_error = L"源文件不存在，或多个输入使用相同的顶层名称"; return false;
         }
+#ifdef __APPLE__
+        if (fs::is_symlink(src, ec)) { m_error = L"请直接添加链接指向的原始文件夹"; return false; }
+#else
         const auto attrs = GetFileAttributesW(src.c_str());
         if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) { m_error = L"请直接添加链接指向的原始文件夹"; return false; }
+#endif
         if (fs::is_directory(src, ec)) {
             for (const auto& entry : fs::recursive_directory_iterator(src, fs::directory_options::none, ec)) {
+#ifdef __APPLE__
+                if (entry.is_symlink(ec)) {
+#else
                 if (GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) {
+#endif
                     m_error = L"源文件夹包含链接，请移除链接后重试"; return false;
                 }
             }
             if (ec) { m_error = L"无法读取源文件夹"; return false; }
-            auto prefix = fold(src.wstring()) + L"\\";
+            auto prefix = fold(src.wstring()) + wchar_t(fs::path::preferred_separator);
             if (fold(output.wstring()).rfind(prefix, 0) == 0) {
                 m_error = L"压缩包不能保存到正在压缩的文件夹内"; return false;
             }
@@ -1156,10 +1232,20 @@ bool SevenZipCore::Compress(const std::vector<std::wstring>& sources,
     }
     fs::create_directories(output.parent_path(), ec);
     if (ec) { m_error = L"无法创建输出文件夹"; return false; }
+#ifdef __APPLE__
+    auto tempPath = (output.parent_path() / ".7zc-XXXXXX").string();
+    int tempFile = mkstemp(tempPath.data());
+    if (tempFile < 0) { m_error = L"无法创建临时文件"; return false; }
+    close(tempFile);
+    const auto tempName = fs::path(tempPath).wstring();
+    const auto* temporary = tempName.c_str();
+    auto DeleteFileW = [](const wchar_t* path) { return unlink(NativePath(path).c_str()); };
+#else
     wchar_t temporary[MAX_PATH]{};
     if (!GetTempFileNameW(output.parent_path().c_str(), L"7zc", 0, temporary)) {
         m_error = L"无法创建临时文件"; return false;
     }
+#endif
     IOutArchive* archive = CreateOutArchive(options.format == L"zip" ? CLSID_CFormatZip : CLSID_CFormat7z);
     if (!archive) { DeleteFileW(temporary); m_error = L"无法创建压缩引擎"; return false; }
     ISetProperties* properties = nullptr;
@@ -1190,7 +1276,7 @@ bool SevenZipCore::Compress(const std::vector<std::wstring>& sources,
         m_error = hr == E_ABORT ? L"已取消" : L"压缩失败，请检查源文件及可用空间"; return false;
     }
     if (!options.volumeSize) {
-        bool ok = MoveFileExW(temporary, output.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+        bool ok = RenameExclusive(temporary, output.wstring()) == 0;
         if (!ok) { DeleteFileW(temporary); m_error = L"无法保存：输出文件已存在或被占用"; }
         return ok;
     }
@@ -1202,22 +1288,34 @@ bool SevenZipCore::Compress(const std::vector<std::wstring>& sources,
         uint64_t completed = 0;
         std::vector<char> buffer(1024 * 1024);
         for (size_t part = 1; completed < total && success; ++part) {
-            wchar_t suffix[32]; swprintf_s(suffix, L".%03zu", part);
+            wchar_t suffix[32]; std::swprintf(suffix, 32, L".%03zu", part);
             const auto name = output.wstring() + suffix;
+#ifdef __APPLE__
+            CFullOutFileStream file;
+            if (!file.Create(name.c_str(), false)) { success = false; break; }
+#else
             HANDLE file = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (file == INVALID_HANDLE_VALUE) { success = false; break; }
+#endif
             created.push_back(name);
             uint64_t written = 0;
             while (written < options.volumeSize && completed < total) {
                 if (progress && !progress(completed, total)) { success = false; break; }
                 auto size = static_cast<DWORD>((std::min)({options.volumeSize - written, total - completed, static_cast<uint64_t>(buffer.size())}));
                 input.read(buffer.data(), size);
+#ifdef __APPLE__
+                UInt32 count = 0;
+                if (input.gcount() != size || file.Write(buffer.data(), size, &count) != S_OK || count != size) { success = false; break; }
+#else
                 DWORD count = 0;
                 if (input.gcount() != size || !WriteFile(file, buffer.data(), size, &count, nullptr) || count != size) { success = false; break; }
+#endif
                 written += count; completed += count;
             }
+#ifdef _WIN32
             if (!FlushFileBuffers(file)) success = false;
             CloseHandle(file);
+#endif
         }
     }
     DeleteFileW(temporary);

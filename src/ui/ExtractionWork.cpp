@@ -7,7 +7,11 @@
 #include <QSet>
 #include <QScopeGuard>
 #include <algorithm>
+#ifdef Q_OS_MACOS
+#include <mach/mach.h>
+#else
 #include <winioctl.h>
+#endif
 
 namespace {
 QString ExistingParent(QString path) {
@@ -20,6 +24,9 @@ QString ExistingParent(QString path) {
 }
 
 unsigned VolumeLimit(const QString& root) {
+#ifdef Q_OS_MACOS
+    return root == "/" || root == "/System/Volumes/Data" ? 2 : 1;
+#else
     if (root.isEmpty() || root.startsWith("//")) return 1;
     const auto path = QDir::toNativeSeparators(root).toStdWString();
     if (GetDriveTypeW(path.c_str()) != DRIVE_FIXED) return 1;
@@ -42,6 +49,7 @@ unsigned VolumeLimit(const QString& root) {
         &descriptor, sizeof(descriptor), &bytes, nullptr) && bytes >= sizeof(descriptor) && descriptor.BusType == BusTypeNvme;
     CloseHandle(device);
     return nvme ? 4 : solid ? 2 : 1;
+#endif
 }
 }
 
@@ -53,11 +61,22 @@ std::shared_ptr<QTemporaryDir> CreateExtractionStage(const QString& parent) {
 }
 
 unsigned ExtractionLimit(const std::vector<ArchivePlan>& plans, const QString& destination) {
+#ifdef Q_OS_MACOS
+    if (plans.size() < 2) return 1;
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const auto host = mach_host_self();
+    const auto rc = host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (rc != KERN_SUCCESS) return 1;
+    const auto available = (quint64(stats.free_count) + stats.inactive_count) * vm_page_size >> 30;
+#else
     MEMORYSTATUSEX memory{};
     memory.dwLength = sizeof(memory);
     if (plans.size() < 2 || !GlobalMemoryStatusEx(&memory)) return 1;
     // Reserve a GiB for the desktop and allow one GiB per decoder.
     const auto available = memory.ullAvailPhys >> 30;
+#endif
     if (available < 3) return 1;
     unsigned limit = std::min<unsigned>(std::max(1, QThread::idealThreadCount()), std::min<quint64>(4, available - 1));
     QHash<QString, unsigned> limits;
@@ -79,8 +98,10 @@ unsigned ExtractionLimit(const std::vector<ArchivePlan>& plans, const QString& d
 
 PreparedExtraction PrepareExtraction(const ArchivePlan& plan, const QString& destination,
                                      const ProgressCallback& progress) {
+#ifdef Q_OS_WIN
     const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const auto release = qScopeGuard([initialized] { if (SUCCEEDED(initialized)) CoUninitialize(); });
+#endif
     SevenZipCore core;
     if (!progress(0, 0) || !core.OpenArchive(plan, {}, progress) || core.NeedsPassword()) return {};
     const auto folder = destination.isEmpty() ? QFileInfo(QString::fromStdWString(plan.firstVolume)).absolutePath() : destination;

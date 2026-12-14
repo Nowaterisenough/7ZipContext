@@ -1,6 +1,7 @@
 #include "SevenZipCore.h"
 #include "ArchivePlan.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -40,9 +41,12 @@ static std::string StoredZip(const std::string& name, const std::string& data, b
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+#endif
     try {
-        auto root = fs::current_path() / (L"archive-test-" + std::to_wstring(GetTickCount64()));
+        auto root = fs::current_path() / (L"archive-test-" + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(root / L"input");
         std::mt19937 random(42); std::string payload(350000, 0);
         for (auto& byte : payload) byte = static_cast<char>(random());
@@ -168,8 +172,8 @@ int main(int argc, char** argv) {
             Check(rejected, "missing final RAR volume rejected");
         }
         std::cout << "All archive integration tests passed. Fixtures: " << root.string() << '\n';
-        CoUninitialize(); return 0;
+        return 0;
     } catch (const std::exception& error) {
-        std::cerr << "FAIL " << error.what() << '\n'; CoUninitialize(); return 1;
+        std::cerr << "FAIL " << error.what() << '\n'; return 1;
     }
 }

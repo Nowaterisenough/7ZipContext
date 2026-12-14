@@ -1,5 +1,5 @@
 #include "InputDiscovery.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
 #include "NestedArchives.h"
 #include "MediaOrganizer.h"
 #include <QCryptographicHash>
@@ -42,16 +42,21 @@ DiscoveredInputs DiscoverInputs(const QStringList& paths, ProgressCallback progr
     while (!pending.isEmpty()) {
         if (progress && !progress(0, 0)) { result.cancelled = true; return result; }
         const auto path = pending.takeLast(); const QFileInfo info(path);
+#ifdef __APPLE__
+        if (info.isSymLink()) { error(path, QStringLiteral("请添加链接指向的实际文件或目录")); continue; }
+        if (!info.exists()) { error(path, QStringLiteral("文件或目录不存在，或无法读取")); continue; }
+#else
         const auto attributes = GetFileAttributesW(NativePath(info.absoluteFilePath().toStdWString()).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) { error(path, QStringLiteral("文件或目录不存在，或无法读取")); continue; }
         if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) { error(path, QStringLiteral("请添加链接指向的实际文件或目录")); continue; }
+#endif
         if (info.isDir()) {
             const auto key = Key(path); if (seenDirectories.contains(key)) continue; seenDirectories.insert(key);
             QStringList children;
-            const auto listing = ReadWindowsDirectory(info.absoluteFilePath().toStdWString());
+            const auto listing = ListDirectory(info.absoluteFilePath().toStdWString());
             for (const auto& child : listing.entries) children.append(QString::fromStdWString(child.path));
             children.sort(Qt::CaseInsensitive); std::reverse(children.begin(), children.end()); pending.append(children);
-            if (listing.error != ERROR_SUCCESS) error(path, QStringLiteral("无法完整扫描目录，请检查访问权限"));
+            if (listing.error != 0) error(path, QStringLiteral("无法完整扫描目录，请检查访问权限"));
         } else if (info.isFile()) addFile(path);
         if (result.files.size() + pending.size() > 100000) { error(path, QStringLiteral("单次扫描超过 100000 个项目，请分批添加")); break; }
     }

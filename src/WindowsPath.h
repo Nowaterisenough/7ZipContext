@@ -23,7 +23,11 @@ inline std::wstring DisplayPath(const std::wstring& path) {
     return path.starts_with(L"\\\\?\\") ? path.substr(4) : path;
 }
 
-struct WindowsDirectoryEntry { std::wstring path; DWORD attributes; };
+struct WindowsDirectoryEntry {
+    std::wstring path;
+    DWORD attributes;
+    bool regular() const { return !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)); }
+};
 struct WindowsDirectoryListing { std::vector<WindowsDirectoryEntry> entries; DWORD error = ERROR_SUCCESS; };
 
 inline WindowsDirectoryListing ReadWindowsDirectory(const std::wstring& path) {

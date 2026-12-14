@@ -33,7 +33,7 @@ private slots:
         QApplication::setOrganizationName(QStringLiteral("7ZipContextTests"));
         QApplication::setApplicationName(QStringLiteral("7ZipContextTests"));
         ApplyArchiveTheme(*qobject_cast<QApplication*>(QApplication::instance()));
-        QCOMPARE(QApplication::font().families().first(), QStringLiteral("Segoe UI"));
+        QCOMPARE(QApplication::font().families().first(), desktop::type::Families().first());
         QVERIFY(qAbs(QApplication::font().pointSizeF() - 10.725) < .02);
     }
     void renderedTextUsesMagpieFontRoles() {
@@ -51,7 +51,7 @@ private slots:
                 ++titles;
                 QVERIFY(qAbs(label->font().pointSizeF() - 10.725) < .05);
                 QCOMPARE(label->font().weight(), QFont::DemiBold);
-                QVERIFY(QFontInfo(label->font()).family().startsWith("Segoe UI"));
+                QVERIFY(QFontInfo(label->font()).family().startsWith(desktop::type::Families().first()));
             }
         }
         QCOMPARE(titles, 4); QCOMPARE(descriptions, 0);
@@ -67,11 +67,11 @@ private slots:
         text.beginLayout(); text.createLine(); text.endLayout();
         bool latin = false, chinese = false;
         for (const auto& run : text.glyphRuns()) {
-            latin |= run.rawFont().familyName().startsWith("Segoe UI");
-            chinese |= run.rawFont().familyName().startsWith("Microsoft YaHei");
+            latin |= run.rawFont().familyName().startsWith(desktop::type::Families().first());
+            chinese |= run.rawFont().familyName().startsWith(desktop::type::Families().last());
         }
         QVERIFY(latin);
-        if (QFontDatabase::families().contains("Microsoft YaHei UI")) QVERIFY(chinese);
+        if (QFontDatabase::families().contains(desktop::type::Families().last())) QVERIFY(chinese);
     }
     void navigationKeepsPagesAndEditsAlive() {
         ArchiveController controller;

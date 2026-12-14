@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS for Qt 6.12" FORCE)
+endif()
 project(7ZipContext LANGUAGES C CXX)
-enable_language(RC)
+if(APPLE)
+    enable_language(OBJCXX)
+else()
+    enable_language(RC)
+endif()
 include(cmake/AppVersion.cmake)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -290,8 +297,14 @@ add_library(SevenZipEngine OBJECT
     src/SevenZipCore.cpp src/ArchivePlan.cpp src/GuidInit.cpp
     ${7Z_ALL_SOURCES}
 )
-add_library(7ZipContext SHARED src/ContextMenu.cpp src/ContextMenu.def)
-set_target_properties(7ZipContext PROPERTIES PREFIX "")
+if(APPLE)
+    target_sources(SevenZipEngine PRIVATE ${7Z_CPP_DIR}/Common/MyWindows.cpp)
+    set(PLATFORM_CLEANUP src/macos/ArchiveCleanup.cpp)
+else()
+    set(PLATFORM_CLEANUP src/ui/ArchiveCleanup.cpp)
+    add_library(7ZipContext SHARED src/ContextMenu.cpp src/ContextMenu.def)
+    set_target_properties(7ZipContext PROPERTIES PREFIX "")
+endif()
 find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Network Svg)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/toolchain-info.json" CONTENT
     "{\n  \"toolchain\": \"${APP_TOOLCHAIN}\",\n  \"compilerId\": \"${CMAKE_CXX_COMPILER_ID}\",\n  \"compilerVersion\": \"${CMAKE_CXX_COMPILER_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\"\n}\n")
@@ -301,7 +314,7 @@ qt_add_library(ArchiveUi STATIC
     src/ui/PasswordLibrary.cpp src/ui/PasswordLibrary.h
     src/ui/ArchivePasswords.cpp src/ui/ArchivePasswords.h
     src/ui/NestedArchives.cpp src/ui/NestedArchives.h
-    src/ui/ArchiveCleanup.cpp src/ui/ArchiveCleanup.h
+    ${PLATFORM_CLEANUP} src/ui/ArchiveCleanup.h
     src/ui/MediaOrganizer.cpp src/ui/MediaOrganizer.h
     src/ui/InputDiscovery.cpp src/ui/InputDiscovery.h
     src/ui/ExtractionWork.cpp src/ui/ExtractionWork.h
@@ -310,7 +323,12 @@ qt_add_library(ArchiveUi STATIC
 )
 set_target_properties(ArchiveUi PROPERTIES AUTOMOC ON)
 target_include_directories(ArchiveUi PUBLIC src "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(ArchiveUi PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network dwmapi crypt32 msi)
+target_link_libraries(ArchiveUi PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network)
+if(APPLE)
+    include(cmake/MacOS.cmake)
+    return()
+endif()
+target_link_libraries(ArchiveUi PUBLIC dwmapi crypt32 msi)
 qt_add_executable(7ZipContextApp WIN32 src/DesktopApp.cpp "${CMAKE_BINARY_DIR}/generated/AppVersion.rc")
 target_link_libraries(7ZipContextApp PRIVATE ArchiveUi SevenZipEngine Qt6::Network)
 

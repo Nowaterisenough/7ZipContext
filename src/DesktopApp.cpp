@@ -18,6 +18,27 @@
 #include <QSystemTrayIcon>
 #include <memory>
 
+#ifdef Q_OS_MACOS
+#include <QFileOpenEvent>
+#include <unistd.h>
+void SetFinderServices(std::function<void(const QStringList&)> handler);
+
+class FinderOpenEvents final : public QObject {
+public:
+    QStringList paths;
+    QTimer batch;
+    FinderOpenEvents() { batch.setSingleShot(true); }
+    bool eventFilter(QObject*, QEvent* event) override {
+        if (event->type() != QEvent::FileOpen) return false;
+        auto* open = static_cast<QFileOpenEvent*>(event);
+        if (!open->url().isLocalFile()) return false;
+        paths.append(open->url().toLocalFile());
+        batch.start(80);
+        return true;
+    }
+};
+#endif
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("7ZipContext"));
@@ -26,7 +47,13 @@ int main(int argc, char** argv) {
     app.setQuitOnLastWindowClosed(false);
     ApplyArchiveTheme(app);
     app.setWindowIcon(ArchiveIcon());
+#ifdef Q_OS_MACOS
+    FinderOpenEvents finder;
+    app.installEventFilter(&finder);
+    const QString serverName = QStringLiteral("7ZipContext.Desktop.Qt.%1").arg(getuid());
+#else
     const QString serverName = QStringLiteral("7ZipContext.Desktop.Qt.") + qEnvironmentVariable("USERNAME");
+#endif
     const QStringList arguments = app.arguments().mid(1);
     if (arguments.contains(QStringLiteral("--import-password-list"))) {
         QString input, reportPath;
@@ -135,6 +162,9 @@ int main(int argc, char** argv) {
     tray.setToolTip(QStringLiteral("7-Zip Context · 单击显示或收起"));
     QMenu menu;
     auto* show = menu.addAction(QStringLiteral("打开主窗口"));
+#ifdef Q_OS_MACOS
+    menu.addAction(QStringLiteral("快捷面板"), &popup, [&] { popup.toggleAtTray(tray.geometry()); });
+#endif
     menu.addSeparator();
     auto* quit = menu.addAction(QStringLiteral("退出"));
     tray.setContextMenu(&menu);
@@ -196,6 +226,12 @@ int main(int argc, char** argv) {
             });
         }
     });
+#ifdef Q_OS_MACOS
+    SetFinderServices(dispatch);
+    QObject::connect(&finder.batch, &QTimer::timeout, &app, [&] {
+        dispatch(std::exchange(finder.paths, {}));
+    });
+#endif
     tray.show();
     dispatch(arguments);
     QTimer::singleShot(4000, &controller.updates(), [&controller] {
@@ -203,6 +239,9 @@ int main(int argc, char** argv) {
         if (updates.autoCheck() && updates.state() == UpdateManager::State::Idle) updates.check();
     });
     const int result = app.exec();
+#ifdef Q_OS_MACOS
+    SetFinderServices({});
+#endif
     tray.hide();
     return result;
 }

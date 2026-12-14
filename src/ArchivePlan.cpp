@@ -1,7 +1,7 @@
 #include "ArchivePlan.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
 #include "7zCrc.h"
-#include <Windows.h>
+
 #include <algorithm>
 #include <array>
 #include <cwctype>
@@ -132,8 +132,8 @@ ArchivePlan NativeZipPlan(const fs::path& main, const ZipVolumeInfo& info, const
     const auto base = main.stem().wstring(); plan.volumeName = base + L".zip";
     std::vector<fs::path> available; std::error_code ec;
     if (related) for (const auto& path : *related) available.push_back(fs::path(path).lexically_normal());
-    const auto listing = ReadWindowsDirectory(main.parent_path().wstring());
-    for (const auto& entry : listing.entries) if (!(entry.attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) available.push_back(fs::path(entry.path).lexically_normal());
+    const auto listing = ListDirectory(main.parent_path().wstring());
+    for (const auto& entry : listing.entries) if (entry.regular()) available.push_back(fs::path(entry.path).lexically_normal());
     plan.volumes.push_back(main.wstring()); plan.volumeAliases.emplace_back(plan.volumeName, main.wstring());
     for (uint32_t index = 1; index <= info.lastDisk; ++index) {
         std::wostringstream number; number << std::setw(2) << std::setfill(L'0') << index;
@@ -428,9 +428,9 @@ static ArchivePlan InspectArchiveImpl(const std::wstring& path, const std::vecto
         std::vector<fs::path> files;
         if (relatedFiles) for (const auto& file : *relatedFiles) files.emplace_back(file);
         else {
-            const auto listing = ReadWindowsDirectory(absolute.parent_path().wstring());
-            if (listing.error != ERROR_SUCCESS) { plan.error = L"无法读取分卷所在目录"; return plan; }
-            for (const auto& entry : listing.entries) if (!(entry.attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) files.emplace_back(entry.path);
+            const auto listing = ListDirectory(absolute.parent_path().wstring());
+            if (listing.error != 0) { plan.error = L"无法读取分卷所在目录"; return plan; }
+            for (const auto& entry : listing.entries) if (entry.regular()) files.emplace_back(entry.path);
         }
         if (kind == Kind::NamedPart || kind == Kind::Numeric) {
             std::vector<std::wstring> candidates;
@@ -444,7 +444,7 @@ static ArchivePlan InspectArchiveImpl(const std::wstring& path, const std::vecto
             files.clear();
             const auto groups = kind == Kind::Numeric ? GroupNumericArchiveParts(candidates) : GroupNamedArchiveParts(candidates);
             for (const auto& group : groups) {
-                if (std::none_of(group.begin(), group.end(), [&](const auto& p) { return _wcsicmp(fs::absolute(p).lexically_normal().c_str(), absolute.c_str()) == 0; })) continue;
+                if (std::none_of(group.begin(), group.end(), [&](const auto& p) { return CompareNames(fs::absolute(p).lexically_normal().wstring().c_str(), absolute.wstring().c_str()) == 0; })) continue;
                 for (const auto& p : group) files.emplace_back(p);
                 break;
             }
@@ -562,8 +562,8 @@ std::wstring DetectArchiveSignature(const std::wstring& path) { return Signature
 
 bool CorrectArchiveName(ArchivePlan& plan, std::wstring& error) {
     if (!plan.needsRename || !plan.error.empty()) return false;
-    if (!MoveFileExW(NativePath(plan.input).c_str(), NativePath(plan.suggestedPath).c_str(), MOVEFILE_WRITE_THROUGH)) {
-        error = L"修正失败：目标文件已存在，或文件正在使用（" + std::to_wstring(GetLastError()) + L"）";
+    if (const auto code = RenameExclusive(plan.input, plan.suggestedPath)) {
+        error = L"修正失败：目标文件已存在，或文件正在使用（" + std::to_wstring(code) + L"）";
         return false;
     }
     plan = InspectArchive(plan.suggestedPath);

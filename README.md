@@ -1,6 +1,24 @@
 # 7-Zip Context
 
-Windows 11 右键菜单、压缩工作台和常驻托盘程序。压缩引擎直接编译自 7-Zip 源码，不需要另行安装 7-Zip。
+面向 Windows 11 和 macOS 的压缩工作台。压缩引擎直接编译自 7-Zip 源码，不需要另行安装 7-Zip。
+
+## macOS
+
+Apple Silicon 版本面向 macOS 14.4 及以上。打开 DMG，将 `7-Zip Context.app` 拖到“应用程序”。可以拖入文件和文件夹，也可以在 Finder 选中文件后，从右键菜单的“服务”选择“7-Zip Context 解压并整理”或“7-Zip Context 添加到压缩包”。菜单栏提供快捷面板和退出入口。
+
+密码库文件位于 `~/Library/Application Support/7ZipContext/password-lists.dat`，密钥保存在当前用户的钥匙串中。Mac 版检测到新版 DMG 后可打开 GitHub 发行页下载安装。
+
+本地构建需要 Xcode Command Line Tools、CMake 和 Qt 6.12.1。将 `QT_ROOT_DIR` 指向 Qt 的 `macos` 目录。
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build/mac -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/mac --parallel 4
+ctest --test-dir build/mac --output-on-failure
+cmake --build build/mac --target mac-package
+```
+
+`build/mac/dist` 中包含已打包 Qt 运行库的应用和磁盘映像。`macOS` 工作流将临时签名的 DMG 上传到 Actions 构建产物。
 
 ## 界面与使用
 

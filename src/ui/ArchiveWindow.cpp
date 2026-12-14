@@ -31,7 +31,9 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QWindow>
+#ifdef Q_OS_WIN
 #include <dwmapi.h>
+#endif
 #include <cmath>
 
 namespace theme = desktop::theme;
@@ -346,7 +348,7 @@ QIcon ArchiveIcon() {
         QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 64.0, size / 64.0);
         painter.setPen(Qt::NoPen); painter.setBrush(QColor(theme::Text)); painter.drawRoundedRect(QRectF(5, 5, 54, 54), 10, 10);
-        QFont font(QStringLiteral("Microsoft YaHei UI")); font.setPixelSize(42); font.setBold(true); painter.setFont(font);
+        QFont font(desktop::type::Families().first()); font.setPixelSize(42); font.setBold(true); painter.setFont(font);
         painter.setPen(QColor(theme::Canvas)); painter.drawText(QRectF(0, 0, 64, 64), Qt::AlignCenter, QStringLiteral("7"));
         painter.end(); icon.addPixmap(image);
     }
@@ -920,7 +922,11 @@ QWidget* ArchiveWindow::makeSettingsPage(bool about) {
         Row(card, QStringLiteral("记住窗口大小和位置"), {}, rememberGeometry_);
         auto* passwords = Button(QStringLiteral("管理…"), "managePasswordLists");
         Row(card, QStringLiteral("密码列表"), {}, passwords, true);
-        passwords->setToolTip(QStringLiteral("保存的密码按 Windows 账户加密；本次密码不保存"));
+#ifdef Q_OS_MACOS
+        passwords->setToolTip(QStringLiteral("密码库由 macOS 钥匙串保护"));
+#else
+        passwords->setToolTip(QStringLiteral("密码库由当前 Windows 账户保护"));
+#endif
         connect(passwords, &QPushButton::clicked, this, [this] { navigate(QStringLiteral("passwords")); });
         connect(hideOnBlur_, &QTabBar::currentChanged, this, [this](int index) { if (synchronizing_) return; controller_.hideOnBlur = index == 1; controller_.savePreferences(); controller_.notifyOptions(); });
         connect(rememberGeometry_, &QTabBar::currentChanged, this, [this](int index) { if (synchronizing_) return; controller_.rememberGeometry = index == 1; controller_.savePreferences(); controller_.notifyOptions(); });
@@ -1178,7 +1184,11 @@ void ArchiveWindow::syncUpdates() {
     checkUpdate_->setEnabled(!update.busy());
     const bool retry = update.state() == UpdateManager::State::DownloadFailed;
     checkUpdate_->setVisible(update.state() == UpdateManager::State::Idle || update.state() == UpdateManager::State::Error || retry);
+#ifdef Q_OS_MACOS
+    downloadUpdate_->setText(QStringLiteral("打开发行页"));
+#else
     downloadUpdate_->setText(retry ? QStringLiteral("重新下载") : QStringLiteral("下载更新"));
+#endif
     downloadUpdate_->setVisible(update.state() == UpdateManager::State::Available || retry);
     installUpdate_->setVisible(update.state() == UpdateManager::State::Ready);
     installUpdate_->setEnabled(!controller_.busy());
@@ -1310,11 +1320,13 @@ void ArchiveWindow::showEvent(QShowEvent* event) {
     if (tasksPending_) refreshTasks();
     syncProgress();
     alignPages();
+#ifdef Q_OS_WIN
     if (QGuiApplication::platformName() != "windows") return;
     BOOL dark = TRUE; DWORD corners = 2; COLORREF color = RGB(26, 26, 30);
     auto handle = reinterpret_cast<HWND>(winId());
     DwmSetWindowAttribute(handle, 20, &dark, sizeof(dark)); DwmSetWindowAttribute(handle, 33, &corners, sizeof(corners));
     DwmSetWindowAttribute(handle, 35, &color, sizeof(color));
+#endif
 }
 void ArchiveWindow::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);

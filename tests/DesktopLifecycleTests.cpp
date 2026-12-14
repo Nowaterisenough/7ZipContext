@@ -7,7 +7,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#ifdef Q_OS_WIN
 #include <Windows.h>
+#endif
 
 // Offscreen has no system tray. Model the native main window's close-to-tray behavior.
 class TrayCloseFilter final : public QObject {
@@ -30,7 +32,9 @@ private slots:
         QFETCH(QString, visibleWindows);
         QProcess child;
         child.setProcessChannelMode(QProcess::MergedChannels);
+#ifdef Q_OS_WIN
         child.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* arguments) { arguments->flags |= CREATE_NO_WINDOW; });
+#endif
         child.start(QCoreApplication::applicationFilePath(), {"--exit-child", visibleWindows, "-platform", "offscreen"});
         QVERIFY(child.waitForStarted());
         if (!child.waitForFinished(10000)) { child.kill(); child.waitForFinished(); QFAIL("Desktop child did not exit"); }

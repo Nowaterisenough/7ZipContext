@@ -1,6 +1,7 @@
 // Included by SevenZipCore.cpp after the concrete file stream definitions.
 #pragma once
 
+#ifdef _WIN32
 class CVolumeInStream final : public IInStream {
     struct Part { HANDLE file; UInt64 start; UInt64 size; };
     std::vector<Part> parts;
@@ -59,6 +60,7 @@ public:
     }
 };
 
+#endif
 class COpenCallback final : public IArchiveOpenCallback, public IArchiveOpenVolumeCallback,
                             public ICryptoGetTextPassword {
     ULONG refs = 1;
@@ -96,7 +98,7 @@ public:
     STDMETHOD(GetProperty)(PROPID id, PROPVARIANT* value) noexcept {
         PropVariantInit(value);
         if (id == kpidName) {
-            auto name = path.filename();
+            auto name = path.filename().wstring();
             if (!volumeName.empty()) name = volumeName;
             value->vt = VT_BSTR; value->bstrVal = SysAllocString(name.c_str());
         }
@@ -113,17 +115,17 @@ public:
         if (relative.has_parent_path() || relative.is_absolute()) return S_FALSE;
         auto resolved = path.parent_path() / relative;
         if (!volumeAliases.empty()) {
-            const auto alias = std::find_if(volumeAliases.begin(), volumeAliases.end(), [&](const auto& entry) { return _wcsicmp(entry.first.c_str(), name) == 0; });
+            const auto alias = std::find_if(volumeAliases.begin(), volumeAliases.end(), [&](const auto& entry) { return CompareNames(entry.first.c_str(), name) == 0; });
             if (alias == volumeAliases.end()) { missingVolumeName = name; return S_FALSE; }
             resolved = alias->second;
         } else {
             for (const auto& volume : volumes) {
-                if (_wcsicmp(std::filesystem::path(volume).filename().c_str(), name) == 0) { resolved = volume; break; }
+                if (CompareNames(std::filesystem::path(volume).filename().wstring().c_str(), name) == 0) { resolved = volume; break; }
             }
         }
         auto stream = new CFullInFileStream;
         stream->AddRef();
-        if (!stream->Open(resolved.c_str())) {
+        if (!stream->Open(resolved.wstring().c_str())) {
             missingVolumeName = name;
             stream->Release(); return S_FALSE;
         }

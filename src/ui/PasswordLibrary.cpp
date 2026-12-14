@@ -9,8 +9,13 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringDecoder>
+#ifdef Q_OS_MACOS
+#include <CoreFoundation/CoreFoundation.h>
+bool MacPasswordData(const QByteArray& input, QByteArray& output, bool encrypt);
+#else
 #include <Windows.h>
 #include <wincrypt.h>
+#endif
 #include <algorithm>
 
 namespace {
@@ -62,15 +67,20 @@ bool PasswordLibrary::load(QString& error) {
     }
     if (!stored.startsWith(Magic)) { error = QStringLiteral("本机密码单文件格式无效，原文件未更改"); return false; }
     auto encrypted = stored.mid(Magic.size());
+#ifdef Q_OS_MACOS
+    QByteArray plaintext;
+    if (!MacPasswordData(encrypted, plaintext, false)) { error = QStringLiteral("无法用当前钥匙串解锁密码库"); return false; }
+#else
     DATA_BLOB input{static_cast<DWORD>(encrypted.size()), reinterpret_cast<BYTE*>(encrypted.data())}, output{};
     if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)) {
         error = QStringLiteral("无法解锁本机密码单，请使用保存它的 Windows 账户"); return false;
     }
     QByteArray plaintext(reinterpret_cast<const char*>(output.pbData), static_cast<qsizetype>(output.cbData));
     SecureZeroMemory(output.pbData, output.cbData); LocalFree(output.pbData);
+#endif
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(plaintext, &parseError);
-    SecureZeroMemory(plaintext.data(), static_cast<SIZE_T>(plaintext.size()));
+    plaintext.fill(0);
     if (parseError.error != QJsonParseError::NoError || !document.isObject() || document.object().value("version").toInt() != 1 ||
         !document.object().value("lists").isArray()) {
         error = QStringLiteral("本机密码单内容损坏，原文件未更改"); return false;
@@ -112,12 +122,19 @@ bool PasswordLibrary::replace(const QList<PasswordList>& lists, QString& error) 
         values.append(QJsonObject{{"id", list.id}, {"name", list.name}, {"enabled", list.enabled}, {"entries", entries}, {"comments", comments}});
     }
     auto plaintext = QJsonDocument(QJsonObject{{"version", 1}, {"lists", values}}).toJson(QJsonDocument::Compact);
+#ifdef Q_OS_MACOS
+    QByteArray encrypted;
+    const bool saved = MacPasswordData(plaintext, encrypted, true);
+    memset_s(plaintext.data(), plaintext.size(), 0, plaintext.size());
+    if (!saved) { error = QStringLiteral("无法使用钥匙串保存密码库"); return false; }
+#else
     DATA_BLOB input{static_cast<DWORD>(plaintext.size()), reinterpret_cast<BYTE*>(plaintext.data())}, output{};
     const BOOL protectedData = CryptProtectData(&input, L"7-Zip Context password lists", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
     SecureZeroMemory(plaintext.data(), static_cast<SIZE_T>(plaintext.size()));
     if (!protectedData) { error = QStringLiteral("Windows 无法加密保存密码单"); return false; }
     const QByteArray encrypted(reinterpret_cast<const char*>(output.pbData), static_cast<qsizetype>(output.cbData));
     LocalFree(output.pbData);
+#endif
     if (Magic.size() + encrypted.size() > MaxStoreBytes) {
         error = QStringLiteral("密码单总大小超过 32 MB，请减少密码单内容"); return false;
     }
@@ -161,6 +178,13 @@ bool PasswordLibrary::readTextFile(const QString& path, QString& text, QString& 
     if (!decoder.hasError()) return true;
     if (detected && *detected != QStringConverter::Utf8) { error = QStringLiteral("密码单的 Unicode 编码无效"); return false; }
     // Common Chinese password lists are saved as GBK/GB18030 rather than UTF-8.
+#ifdef Q_OS_MACOS
+    auto decoded = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(data.constData()), data.size(), kCFStringEncodingGB_18030_2000, false);
+    if (!decoded) { error = QStringLiteral("无法识别密码单编码"); return false; }
+    text = QString::fromCFString(decoded);
+    CFRelease(decoded);
+    return true;
+#else
     const int count = MultiByteToWideChar(54936, MB_ERR_INVALID_CHARS, data.constData(), static_cast<int>(data.size()), nullptr, 0);
     if (count <= 0) { error = QStringLiteral("无法识别密码单编码，请保存为 UTF-8 或 UTF-16"); return false; }
     std::wstring decoded(static_cast<size_t>(count), L'\0');
@@ -168,6 +192,7 @@ bool PasswordLibrary::readTextFile(const QString& path, QString& text, QString& 
         error = QStringLiteral("无法读取密码单编码"); return false;
     }
     text = QString::fromStdWString(decoded); return true;
+#endif
 }
 
 int PasswordLibrary::enabledCount() const {

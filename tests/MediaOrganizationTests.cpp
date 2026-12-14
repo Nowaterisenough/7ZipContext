@@ -124,10 +124,12 @@ private slots:
         QVERIFY(!OrganizeExtractedMedia(root, tracked, {}).success);
         QCOMPARE(Read(media), QByteArray("video")); QCOMPARE(Read(other), QByteArray("changed-note"));
         tracked = TrackGeneratedFiles({media, other}, root, {});
+#ifdef Q_OS_WIN
         HANDLE locked = CreateFileW(media.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(locked != INVALID_HANDLE_VALUE);
         const auto blocked = OrganizeExtractedMedia(root, tracked, {}); CloseHandle(locked);
         QVERIFY(!blocked.success); QVERIFY(QFileInfo::exists(media)); QVERIFY(QFileInfo::exists(other));
+#endif
         int calls = 0;
         const auto cancelled = OrganizeExtractedMedia(root, tracked, {root + "/source"}, [&](uint64_t, uint64_t) { return ++calls < 4; });
         QVERIFY(!cancelled.success); QCOMPARE(cancelled.removedFiles, 0); QVERIFY(QFileInfo::exists(other));

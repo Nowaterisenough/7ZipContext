@@ -14,8 +14,12 @@
 #include <QTemporaryFile>
 #include <QUuid>
 #include <QVersionNumber>
+#ifdef Q_OS_WIN
 #include <Windows.h>
 #include <msi.h>
+#else
+#include <QDesktopServices>
+#endif
 
 namespace {
 QString SettingsPath() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/7ZipContext/desktop.ini"; }
@@ -52,6 +56,10 @@ QString TransferError(QNetworkReply* reply) {
     return {};
 }
 bool ManagedInstallation(const QString& directory) {
+#ifdef Q_OS_MACOS
+    Q_UNUSED(directory)
+    return false;
+#else
     const auto application = QFileInfo(QDir(directory).filePath("7ZipContextApp.exe")).canonicalFilePath();
     for (DWORD index = 0;; ++index) {
         wchar_t product[39]{};
@@ -63,6 +71,7 @@ bool ManagedInstallation(const QString& directory) {
         }
     }
     return false;
+#endif
 }
 }
 
@@ -75,7 +84,9 @@ UpdateManager::UpdateManager(QObject* parent, QNetworkAccessManager* network, QS
     mode_ = mode.isEmpty() ? (ManagedInstallation(applicationDirectory_) ? "msi" : "portable") : mode;
     network_ = network ? network : new QNetworkAccessManager(this);
     installMonitor_.setInterval(500);
+#ifdef Q_OS_WIN
     connect(&installMonitor_, &QTimer::timeout, this, &UpdateManager::pollInstallation);
+#endif
     QSettings settings(SettingsPath(), QSettings::IniFormat); autoCheck_ = settings.value("Updates/AutoCheck", true).toBool();
     const auto previous = settings.value("Updates/ResultFile").toString();
     if (QDir::cleanPath(previous).startsWith(QDir::cleanPath(cacheDirectory_) + '/')) {
@@ -88,7 +99,9 @@ UpdateManager::UpdateManager(QObject* parent, QNetworkAccessManager* network, QS
     }
 }
 UpdateManager::~UpdateManager() {
+#ifdef Q_OS_WIN
     stopInstallationMonitor();
+#endif
     if (reply_) { reply_->disconnect(this); reply_->abort(); }
 }
 void UpdateManager::setAutoCheck(bool enabled) { autoCheck_ = enabled; QSettings(SettingsPath(), QSettings::IniFormat).setValue("Updates/AutoCheck", enabled); emit changed(); }
@@ -97,13 +110,14 @@ bool UpdateManager::newer(const QString& candidate, const QString& current) { re
 bool UpdateManager::parseRelease(const QByteArray& data, const QString& repository, const QString& mode, UpdateRelease& release, QString& error, const QString& toolchain) {
     release = {}; error.clear();
     const auto variant = toolchain.isEmpty() ? QString::fromLatin1(appbuild::Toolchain) : toolchain;
-    if (variant != "msvc" && variant != "ucrt") { error = QStringLiteral("不支持的更新工具链"); return false; }
+    if (variant != "macos" && variant != "msvc" && variant != "ucrt") { error = QStringLiteral("不支持的更新工具链"); return false; }
     const auto object = QJsonDocument::fromJson(data).object();
     const auto tag = object.value("tag_name").toString();
     if (!tag.startsWith('v') || !Version(tag.mid(1)) || object.value("draft").toBool() || object.value("prerelease").toBool()) { error = QStringLiteral("更新服务未返回有效的正式版本"); return false; }
     release.version = tag.mid(1); release.notes = object.value("body").toString().left(8000);
     release.page = QUrl("https://github.com/" + repository + "/releases/tag/" + tag);
     release.filename = "7ZipContext-" + release.version + "-windows-x64-" + variant + (mode == "msi" ? ".msi" : "-portable.zip");
+    if (variant == "macos") release.filename = "7ZipContext-" + release.version + "-macos-arm64.dmg";
     int packages = 0, checksums = 0;
     for (const auto& value : object.value("assets").toArray()) {
         const auto asset = value.toObject(); const auto name = asset.value("name").toString(); const QUrl url(asset.value("browser_download_url").toString());
@@ -171,11 +185,18 @@ void UpdateManager::check() {
         QString error;
         if (!parseRelease(data, repository_, mode_, release_, error)) { fail(error); return; }
         if (!newer(release_.version, currentVersion_)) { setState(State::Idle, QStringLiteral("当前已是最新版本 · %1").arg(currentVersion_)); return; }
+#ifdef Q_OS_MACOS
+        if (release_.package.isEmpty()) { setState(State::Idle, QStringLiteral("当前版本 %1 · 暂无新版 macOS 安装包").arg(currentVersion_)); return; }
+#else
         if (release_.package.isEmpty() || release_.checksums.isEmpty() || release_.size <= 0 || release_.size > 512LL * 1024 * 1024) { fail(QStringLiteral("新版本 %1 缺少可校验的更新包").arg(release_.version)); return; }
+#endif
         setState(State::Available, QStringLiteral("发现新版本 %1").arg(release_.version));
     });
 }
 void UpdateManager::download() {
+#ifdef Q_OS_MACOS
+    if (state_ == State::Available) QDesktopServices::openUrl(release_.page);
+#else
     if ((state_ != State::Available && state_ != State::DownloadFailed) || !newer(release_.version, currentVersion_) || release_.package.isEmpty() || release_.checksums.isEmpty() ||
         release_.size <= 0 || release_.size > 512LL * 1024 * 1024) return;
     received_ = 0; packagePath_.clear(); workDirectory_.clear(); setState(State::Downloading, QStringLiteral("正在获取更新校验值…"));
@@ -183,7 +204,9 @@ void UpdateManager::download() {
         if (!parseChecksum(data, release_.filename, checksum_)) { fail(QStringLiteral("更新校验清单无效")); return; }
         startPackageDownload();
     }, release_.checksumsApi);
+#endif
 }
+#ifdef Q_OS_WIN
 void UpdateManager::startPackageDownload(bool useApi) {
     received_ = 0;
     if (workDirectory_.isEmpty()) workDirectory_ = QDir(cacheDirectory_).filePath(release_.version + '-' + QUuid::createUuid().toString(QUuid::WithoutBraces));
@@ -223,11 +246,13 @@ void UpdateManager::startPackageDownload(bool useApi) {
         setState(State::Ready, QStringLiteral("版本 %1 已下载并通过校验，可以安装").arg(release_.version));
     });
 }
+#endif
 void UpdateManager::cancel() {
     if (state_ != State::Checking && state_ != State::Downloading) return;
     discardTransfer();
     setState(release_.package.isEmpty() ? State::Idle : State::Available, QStringLiteral("已取消更新下载"));
 }
+#ifdef Q_OS_WIN
 void UpdateManager::stopInstallationMonitor() {
     installMonitor_.stop();
     if (helperProcessHandle_) { CloseHandle(helperProcessHandle_); helperProcessHandle_ = nullptr; }
@@ -292,3 +317,10 @@ bool UpdateManager::install(QString& error) {
     setState(State::Installing, QStringLiteral("正在安装更新，程序将重新启动…"));
     installMonitor_.start(); return true;
 }
+
+#else
+bool UpdateManager::install(QString& error) {
+    error = QStringLiteral("请打开下载的磁盘映像，将应用拖到应用程序目录");
+    return false;
+}
+#endif

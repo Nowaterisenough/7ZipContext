@@ -50,11 +50,7 @@ private slots:
             encodings[1].append(static_cast<char>(value & 255)); encodings[1].append(static_cast<char>(value >> 8));
             encodings[2].append(static_cast<char>(value >> 8)); encodings[2].append(static_cast<char>(value & 255));
         }
-        const auto wide = text.toStdWString();
-        const auto count = WideCharToMultiByte(54936, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-        QVERIFY(count > 0); QByteArray gb(count, '\0');
-        QVERIFY(WideCharToMultiByte(54936, 0, wide.data(), static_cast<int>(wide.size()), gb.data(), count, nullptr, nullptr) > 0);
-        encodings.append(gb);
+        encodings.append(QByteArray::fromHex("c3dcc2ebbcd70d0a20c3dcc2ebd2d2200d0a"));
         for (int i = 0; i < encodings.size(); ++i) {
             const auto path = temporary.filePath(QString::number(i) + ".txt"); QVERIFY(Write(path, encodings[i]));
             QString decoded; QVERIFY2(PasswordLibrary::readTextFile(path, decoded, error), qPrintable(error));

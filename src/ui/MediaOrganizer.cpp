@@ -1,5 +1,5 @@
 #include "MediaOrganizer.h"
-#include "WindowsPath.h"
+#include "PlatformPath.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -105,10 +105,14 @@ MediaOrganizationResult OrganizeExtractedMedia(const QString& outputRoot, const 
         if (progress && !progress(0, 0)) { result.error = QStringLiteral("已取消清理空目录"); return result; }
         const auto key = Key(directory);
         if (!key.startsWith(Key(outputRoot) + '/')) continue;
+#ifdef __APPLE__
+        if (QFileInfo(directory).isSymLink()) continue;
+#else
         const auto attributes = GetFileAttributesW(NativePath(directory.toStdWString()).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+#endif
         const auto resolved = QFileInfo(directory).canonicalFilePath();
-        if (Key(resolved).startsWith(Key(anchoredRoot) + '/')) RemoveDirectoryW(NativePath(directory.toStdWString()).c_str());
+        if (Key(resolved).startsWith(Key(anchoredRoot) + '/')) QDir().rmdir(directory);
     }
     result.success = true; return result;
 }
