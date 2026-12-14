@@ -150,7 +150,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 - `SHA256SUMS.txt`：发布附件的 SHA-256 校验值。
 - `build-info-msvc.json` / `build-info-ucrt.json`：各自的编译器名称、实际版本、Qt 版本、源码提交和打包检查结果；`build-info.json` 汇总两个构建。
 
-工作流在 `windows-latest` 上并行构建 MSVC 和 MSYS2 UCRT64 两个版本，Qt 固定为 6.12.0。MSVC 动态选择最新已安装的稳定 Visual Studio 和最高版本的 C++ 工具集；UCRT64 先完整更新 MSYS2，再安装仓库中的最新 GCC。两套均用 Ninja，记录实际编译器和 Qt 版本。MSVC Qt 使用兼容的 `win64_msvc2022_64` 二进制包，aqtinstall 固定为支持按架构下载的提交 `5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7`；UCRT64 从 pacman 安装 `qt6-base` 和 `qt6-svg`。配置阶段检查两套 Qt 均与指定版本一致；MSYS2 滚动仓库升级 Qt 后应协调更新 Qt 版本，不能静默混用。
+工作流在 `windows-latest` 上并行构建 MSVC 和 MSYS2 UCRT64 两个版本，Qt 固定为 6.12.1。MSVC 动态选择最新已安装的稳定 Visual Studio 和最高版本的 C++ 工具集；UCRT64 先完整更新 MSYS2，再安装仓库中的最新 GCC。两套均用 Ninja，记录实际编译器和 Qt 版本。MSVC Qt 使用兼容的 `win64_msvc2022_64` 二进制包，aqtinstall 固定为支持按架构下载的提交 `5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7`；UCRT64 从 pacman 安装 `qt6-base` 和 `qt6-svg`。配置阶段检查两套 Qt 均与指定版本一致；MSYS2 滚动仓库升级 Qt 后应协调更新 Qt 版本，不能静默混用。
 
 两个构建各自运行八组程序测试、Windows PowerShell 更新/回滚测试、原生界面截图和 MSI/便携包校验，并在隔离 runner 上实际安装 MSI、检查启动和右键菜单、卸载并验证清理结果。MSVC 包携带对应 CRT；UCRT64 包递归收集 GCC、Qt 和插件依赖 DLL，并在只保留系统目录的 PATH 下验证启动。两套均通过后，发布合并步骤核对源码提交、版本、工具链及所有文件的 SHA-256，生成统一校验清单，随后一次性发布全部附件。任一构建或校验失败均不发布。WiX 及扩展固定为 6.0.2，Actions 固定到具体提交。每套的日志、截图和包分别保存在带 `msvc` / `ucrt` 后缀的 Actions artifacts，合并产物为 `windows-x64-release`。
 

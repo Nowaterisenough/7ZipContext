@@ -24,7 +24,7 @@ class ReleasePackagesTests(unittest.TestCase):
                 (self.source / f"{self.prefix}-{toolchain}{suffix}").write_bytes(toolchain.encode() + suffix.encode())
             (self.source / f"build-info-{toolchain}.json").write_text(json.dumps({
                 "version": self.version, "commit": self.commit, "toolchain": toolchain,
-                "architecture": "x64", "qtVersion": "6.12.0", "dirtyWorkingTree": False,
+                "architecture": "x64", "qtVersion": "6.12.1", "dirtyWorkingTree": False,
                 "compilerId": "MSVC" if toolchain == "msvc" else "GNU", "compilerVersion": "1.2.3",
                 "portableSmokeTest": "passed",
             }))

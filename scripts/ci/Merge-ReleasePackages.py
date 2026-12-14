@@ -12,7 +12,7 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def assemble(source, destination, version, commit, qt_version="6.12.0"):
+def assemble(source, destination, version, commit, qt_version="6.12.1"):
     source, destination = Path(source), Path(destination)
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
         raise ValueError("Invalid release version")
@@ -74,6 +74,6 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--qt-version", default="6.12.0")
+    parser.add_argument("--qt-version", default="6.12.1")
     args = parser.parse_args()
     assemble(args.source, args.destination, args.version, args.commit, args.qt_version)
