@@ -74,6 +74,9 @@ private:
     void syncPasswordActions();
     void syncCurrentPassword();
     void syncUpdates();
+    enum class NotesMode { Preview, Download, Install, Automatic };
+    void openUpdateNotes(NotesMode mode);
+    void showUpgradeOnce();
 
     ArchiveController& controller_;
     bool compact_, dialogOpen_ = false, synchronizing_ = false;
@@ -103,7 +106,9 @@ private:
     QPushButton *editPassword_ = nullptr, *removePassword_ = nullptr;
     desktop::SegmentedTabBar* autoPasswords_ = nullptr;
     desktop::SegmentedTabBar* organizeMedia_ = nullptr;
-    QLabel *updateStatus_ = nullptr, *updateNotes_ = nullptr;
+    QLabel* updateStatus_ = nullptr;
+    QPushButton* openNotes_ = nullptr;
+    QComboBox *interval_ = nullptr, *channel_ = nullptr, *notesWhen_ = nullptr;
     QPushButton *checkUpdate_ = nullptr, *downloadUpdate_ = nullptr, *installUpdate_ = nullptr, *cancelUpdate_ = nullptr;
-    desktop::SegmentedTabBar* autoUpdate_ = nullptr;
+    desktop::SegmentedTabBar *autoUpdate_ = nullptr, *autoDownload_ = nullptr, *showBadge_ = nullptr;
 };

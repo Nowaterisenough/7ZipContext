@@ -7,6 +7,9 @@
 #include <QSaveFile>
 #include <QTimer>
 #include <QCryptographicHash>
+#include <QSettings>
+#include "github_feed.h"
+#include "update_session.h"
 #include <functional>
 #include <memory>
 
@@ -22,7 +25,7 @@ public:
     enum class State { Idle, Checking, Available, Downloading, Ready, Installing, Error, DownloadFailed };
     explicit UpdateManager(QObject* parent = nullptr, QNetworkAccessManager* network = nullptr,
                            QString currentVersion = {}, QString repository = {}, QString applicationDirectory = {},
-                           QString cacheDirectory = {}, QString mode = {});
+                           QString cacheDirectory = {}, QString mode = {}, QString settingsPath = {});
     ~UpdateManager() override;
     State state() const { return state_; }
     QString status() const { return status_; }
@@ -30,6 +33,26 @@ public:
     const UpdateRelease& release() const { return release_; }
     QString packagePath() const { return packagePath_; }
     bool autoCheck() const { return autoCheck_; }
+    bool autoDownload() const { return settings_.value("Updates/AutoDownload", false).toBool(); }
+    bool showBadge() const { return settings_.value("Updates/Badge", true).toBool(); }
+    QString channel() const { return settings_.value("Updates/Channel", "every").toString(); }
+    QString notesWhen() const { return settings_.value("updates/when", "before").toString(); }
+    int intervalMinutes() const { return settings_.value("Updates/Interval", 360).toInt(); }
+    bool pending() const { return state_ == State::Available || state_ == State::Downloading ||
+                                  state_ == State::DownloadFailed || state_ == State::Ready; }
+    bool canDownload() const;
+    QString currentTag() const { return 'v' + currentVersion_; }
+    QString previousTag() const { return session_.after; }
+    updates::GitHubFeed& feed() { return *feed_; }
+    updates::History installedNotes() const;
+    void start();
+    bool takeAutomaticNotes();
+    void setQuietToday(bool quiet);
+    void setNotesWhen(const QString& value);
+    void setIntervalMinutes(int minutes);
+    void setChannel(const QString& value);
+    void setAutoDownload(bool enabled);
+    void setShowBadge(bool enabled);
     bool busy() const { return state_ == State::Checking || state_ == State::Downloading || state_ == State::Installing; }
     qint64 received() const { return received_; }
     void setAutoCheck(bool enabled);
@@ -43,6 +66,11 @@ public:
 signals:
     void changed();
 private:
+    void schedule();
+    void checkAutomatically();
+    void checkRelease(bool automatic);
+    void fetchPackage(bool cacheOnly);
+    bool restoreCached();
     void setState(State state, const QString& status);
     void fail(const QString& message);
     void fetch(const QUrl& url, qint64 limit, std::function<void(const QByteArray&)> finished, const QUrl& fallback = {});
@@ -54,6 +82,11 @@ private:
     QString currentVersion_, repository_, applicationDirectory_, cacheDirectory_, mode_;
     QString status_ = QStringLiteral("尚未检查更新"), packagePath_, workDirectory_;
     bool autoCheck_ = true;
+    bool started_ = false;
+    QSettings settings_;
+    QTimer clock_;
+    updates::Session session_;
+    std::unique_ptr<updates::GitHubFeed> feed_;
     State state_ = State::Idle;
     UpdateRelease release_;
     QNetworkAccessManager* network_ = nullptr;

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS for Qt 6.12" FORCE)
 endif()
@@ -306,6 +306,20 @@ else()
     set_target_properties(7ZipContext PROPERTIES PREFIX "")
 endif()
 find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Network Svg)
+add_subdirectory(components/updates)
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(ReleaseComponentTests components/updates/tests/update_tests.cpp)
+    set_target_properties(ReleaseComponentTests PROPERTIES AUTOMOC ON)
+    target_link_libraries(ReleaseComponentTests PRIVATE ReleaseWidgets Qt6::Test)
+    add_test(NAME release_components COMMAND ${CMAKE_COMMAND}
+        -DTEST_EXECUTABLE=$<TARGET_FILE:ReleaseComponentTests> -DTEST_LOG=component-tests.log
+        -P ${CMAKE_SOURCE_DIR}/tests/RunUiTests.cmake)
+endif()
+if(MSVC)
+    target_compile_options(ReleaseFeed PUBLIC /utf-8)
+endif()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/toolchain-info.json" CONTENT
     "{\n  \"toolchain\": \"${APP_TOOLCHAIN}\",\n  \"compilerId\": \"${CMAKE_CXX_COMPILER_ID}\",\n  \"compilerVersion\": \"${CMAKE_CXX_COMPILER_VERSION}\",\n  \"qtVersion\": \"${Qt6_VERSION}\"\n}\n")
 qt_add_library(ArchiveUi STATIC
@@ -323,13 +337,35 @@ qt_add_library(ArchiveUi STATIC
 )
 set_target_properties(ArchiveUi PROPERTIES AUTOMOC ON)
 target_include_directories(ArchiveUi PUBLIC src "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(ArchiveUi PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network)
+target_link_libraries(ArchiveUi PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network ReleaseWidgets)
+
+# Keep the installed version's history readable even before its first online check.
+# A source archive without Git or Python still uses the remote feed and disk cache.
+function(embed_update_notes target)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    find_package(Git QUIET)
+    if(Python3_Interpreter_FOUND AND Git_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+        set(out "${CMAKE_BINARY_DIR}/generated/notes")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            tools/release/build_notes.py tools/release/notes_feed.py)
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" -B tools/release/build_notes.py --tag "v${APP_VERSION}" --local --out "${out}"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            RESULT_VARIABLE result)
+        if(result EQUAL 0)
+            qt_add_resources(${target} update_history PREFIX "/updates" BASE "${out}" FILES "${out}/changelog.json")
+        else()
+            message(WARNING "Offline history unavailable, using the GitHub feed")
+        endif()
+    endif()
+endfunction()
 if(APPLE)
     include(cmake/MacOS.cmake)
     return()
 endif()
 target_link_libraries(ArchiveUi PUBLIC dwmapi crypt32 msi)
 qt_add_executable(7ZipContextApp WIN32 src/DesktopApp.cpp "${CMAKE_BINARY_DIR}/generated/AppVersion.rc")
+embed_update_notes(7ZipContextApp)
 target_link_libraries(7ZipContextApp PRIVATE ArchiveUi SevenZipEngine Qt6::Network)
 
 foreach(target SevenZipEngine 7ZipContext ArchiveUi 7ZipContextApp)
@@ -351,7 +387,6 @@ else()
     target_link_options(7ZipContext PRIVATE -static)
 endif()
 
-include(CTest)
 if(BUILD_TESTING)
     add_executable(ArchiveTests tests/ArchiveTests.cpp)
     target_include_directories(ArchiveTests PRIVATE src)

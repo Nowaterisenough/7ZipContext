@@ -117,7 +117,10 @@ bool ArchiveController::installUpdate() {
     if (busy()) { setStatus(QStringLiteral("请等待当前任务结束后再安装更新")); return false; }
     QString error;
     if (!updates_.install(error)) { setStatus(error); return false; }
-    emit quitReady(); return true;
+#ifdef Q_OS_WIN
+    emit quitReady();
+#endif
+    return true;
 }
 void ArchiveController::savePreferences() {
     QSettings preferences(PreferencesFile(), QSettings::IniFormat);

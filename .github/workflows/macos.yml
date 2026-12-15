@@ -1,10 +1,11 @@
 name: macOS
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -29,16 +30,24 @@ jobs:
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7'
           cache: true
       - name: Build Apple Silicon app
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          cmake -S . -B build/mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DBUILD_TESTING=ON
+          cmake -S . -B build/mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DBUILD_TESTING=ON \
+            "-D7ZIPCONTEXT_VERSION=$RELEASE_VERSION" "-D7ZIPCONTEXT_UPDATE_REPOSITORY=$GITHUB_REPOSITORY"
           cmake --build build/mac --parallel 4
       - name: Run native Qt and archive tests
         run: ctest --test-dir build/mac --output-on-failure
       - name: Bundle Qt, verify signature and package disk image
-        run: cmake --build build/mac --target mac-package
+        run: |
+          cmake --build build/mac --target mac-package
+          cd build/mac/dist
+          shasum -a 256 *.dmg > SHA256SUMS-macos.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: macos-arm64
-          path: build/mac/dist/*.dmg
+          path: |
+            build/mac/dist/*.dmg
+            build/mac/dist/SHA256SUMS-macos.txt
           if-no-files-found: error
           compression-level: 0

@@ -1,7 +1,10 @@
 #include "UpdateManager.h"
+#include "archive_download.h"
 #include "AppBuild.h"
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -76,19 +79,24 @@ bool ManagedInstallation(const QString& directory) {
 }
 
 UpdateManager::UpdateManager(QObject* parent, QNetworkAccessManager* network, QString currentVersion, QString repository,
-                             QString applicationDirectory, QString cacheDirectory, QString mode) : QObject(parent) {
+                             QString applicationDirectory, QString cacheDirectory, QString mode, QString settingsPath)
+    : QObject(parent), settings_(!settingsPath.isEmpty() ? settingsPath :
+          cacheDirectory.isEmpty() ? SettingsPath() : QDir(cacheDirectory).filePath("desktop.ini"), QSettings::IniFormat) {
     currentVersion_ = currentVersion.isEmpty() ? QString::fromLatin1(appbuild::Version) : currentVersion;
     repository_ = repository.isEmpty() ? QString::fromLatin1(appbuild::UpdateRepository) : repository;
     applicationDirectory_ = applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory;
     cacheDirectory_ = cacheDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/7ZipContext/updates" : cacheDirectory;
     mode_ = mode.isEmpty() ? (ManagedInstallation(applicationDirectory_) ? "msi" : "portable") : mode;
     network_ = network ? network : new QNetworkAccessManager(this);
+    feed_ = std::make_unique<updates::GitHubFeed>(*network_, repository_, QDir(cacheDirectory_).filePath("changelog.json"),
+                                                QStringList{QStringLiteral("安装包说明")});
+    connect(&clock_, &QTimer::timeout, this, &UpdateManager::checkAutomatically);
     installMonitor_.setInterval(500);
 #ifdef Q_OS_WIN
     connect(&installMonitor_, &QTimer::timeout, this, &UpdateManager::pollInstallation);
 #endif
-    QSettings settings(SettingsPath(), QSettings::IniFormat); autoCheck_ = settings.value("Updates/AutoCheck", true).toBool();
-    const auto previous = settings.value("Updates/ResultFile").toString();
+    autoCheck_ = settings_.value("Updates/AutoCheck", true).toBool();
+    const auto previous = settings_.value("Updates/ResultFile").toString();
     if (QDir::cleanPath(previous).startsWith(QDir::cleanPath(cacheDirectory_) + '/')) {
         QFile file(previous);
         if (file.open(QIODevice::ReadOnly) && file.size() < 65536) {
@@ -104,7 +112,79 @@ UpdateManager::~UpdateManager() {
 #endif
     if (reply_) { reply_->disconnect(this); reply_->abort(); }
 }
-void UpdateManager::setAutoCheck(bool enabled) { autoCheck_ = enabled; QSettings(SettingsPath(), QSettings::IniFormat).setValue("Updates/AutoCheck", enabled); emit changed(); }
+void UpdateManager::start() {
+    if (started_) return;
+    started_ = true;
+    session_ = updates::Session::start(settings_, currentTag(), QDate::currentDate());
+    schedule();
+    QTimer::singleShot(4000, this, [this] { if (state_ == State::Idle) checkAutomatically(); });
+}
+
+void UpdateManager::schedule() {
+    if (started_ && autoCheck_) clock_.start(qBound(30, intervalMinutes(), 1440) * 60000);
+    else clock_.stop();
+}
+
+bool UpdateManager::takeAutomaticNotes() {
+    if (!session_.showOnce || notesWhen() == "off") return false;
+    session_.showOnce = false;
+    return true;
+}
+
+updates::History UpdateManager::installedNotes() const {
+    auto cached = updates::selectRange(feed_->cached(), {}, currentTag(), 100);
+    if (!cached.isEmpty() && cached.first().version == currentTag()) return cached;
+    QFile file(QStringLiteral(":/updates/changelog.json"));
+    if (file.open(QIODevice::ReadOnly)) {
+        auto local = updates::parseFeed(file.readAll());
+        if (!local.isEmpty() && local.first().version == currentTag()) return local;
+    }
+    return cached;
+}
+
+void UpdateManager::setQuietToday(bool quiet) {
+    if (quiet) settings_.setValue("updates/quietDay", QDate::currentDate());
+    else settings_.remove("updates/quietDay");
+}
+
+void UpdateManager::setNotesWhen(const QString& value) {
+    if (value != "before" && value != "after" && value != "off") return;
+    settings_.setValue("updates/when", value);
+    emit changed();
+}
+
+void UpdateManager::setAutoCheck(bool enabled) {
+    settings_.setValue("Updates/AutoCheck", enabled);
+    autoCheck_ = enabled;
+    schedule();
+    emit changed();
+}
+
+void UpdateManager::setAutoDownload(bool enabled) {
+    settings_.setValue("Updates/AutoDownload", enabled);
+    emit changed();
+}
+
+void UpdateManager::setShowBadge(bool enabled) {
+    settings_.setValue("Updates/Badge", enabled);
+    emit changed();
+}
+
+void UpdateManager::setIntervalMinutes(int minutes) {
+    if (minutes != 30 && minutes != 60 && minutes != 360 && minutes != 1440) return;
+    settings_.setValue("Updates/Interval", minutes);
+    schedule();
+    emit changed();
+}
+
+void UpdateManager::setChannel(const QString& value) {
+    if (busy() || value == channel() || (value != "every" && value != "daily" && value != "stable")) return;
+    settings_.setValue("Updates/Channel", value);
+    release_ = {};
+    packagePath_.clear();
+    setState(State::Idle, QStringLiteral("已切换更新渠道"));
+    if (started_ && autoCheck_) checkAutomatically();
+}
 void UpdateManager::setState(State state, const QString& text) { state_ = state; status_ = text; emit changed(); }
 bool UpdateManager::newer(const QString& candidate, const QString& current) { return Version(candidate) && Version(current) && QVersionNumber::fromString(candidate) > QVersionNumber::fromString(current); }
 bool UpdateManager::parseRelease(const QByteArray& data, const QString& repository, const QString& mode, UpdateRelease& release, QString& error, const QString& toolchain) {
@@ -177,36 +257,115 @@ void UpdateManager::fetch(const QUrl& url, qint64 limit, std::function<void(cons
         reply_ = nullptr; reply->deleteLater(); finished(*data);
     });
 }
-void UpdateManager::check() {
-    if (busy()) return;
-    QSettings(SettingsPath(), QSettings::IniFormat).remove("Updates/ResultFile");
-    release_ = {}; packagePath_.clear(); setState(State::Checking, QStringLiteral("正在检查更新…"));
-    fetch(QUrl("https://api.github.com/repos/" + repository_ + "/releases/latest"), 2 * 1024 * 1024, [this](const QByteArray& data) {
+void UpdateManager::check() { checkRelease(false); }
+
+void UpdateManager::checkAutomatically() {
+    if (!started_ || !autoCheck_ || busy() || state_ == State::Ready || QApplication::activeModalWidget()) return;
+    checkRelease(true);
+}
+
+bool UpdateManager::canDownload() const {
+    return newer(release_.version, currentVersion_) && !release_.package.isEmpty() &&
+           !release_.checksums.isEmpty() && release_.size > 0 && release_.size <= 512LL * 1024 * 1024;
+}
+
+void UpdateManager::checkRelease(bool automatic) {
+    if (busy() || state_ == State::Ready) return;
+    settings_.remove("Updates/ResultFile");
+    release_ = {};
+    packagePath_.clear();
+    setState(State::Checking, QStringLiteral("正在检查更新…"));
+    const auto cutoff = updates::GitHubFeed::cutoff(channel(), QDateTime::currentDateTimeUtc());
+    const QString path = cutoff.isValid() ? "/releases?per_page=100" : "/releases/latest";
+    // Keep the app's redirect policy, cancellation and strict three-part MSI version bounds.
+    fetch(QUrl("https://api.github.com/repos/" + repository_ + path), cutoff.isValid() ? 16 * 1024 * 1024 : 2 * 1024 * 1024,
+          [this, automatic, cutoff](const QByteArray& data) {
+        QByteArray selected = data;
+        if (cutoff.isValid()) {
+            const auto doc = QJsonDocument::fromJson(data);
+            if (!doc.isArray()) { fail(QStringLiteral("更新服务未返回版本列表")); return; }
+            QJsonObject best;
+            QVersionNumber highest;
+            for (const auto& entry : doc.array()) {
+                const auto obj = entry.toObject();
+                const auto tag = obj.value("tag_name").toString();
+                const auto date = QDateTime::fromString(obj.value("published_at").toString(), Qt::ISODate);
+                if (!date.isValid() || date > cutoff || obj.value("draft").toBool() || obj.value("prerelease").toBool() ||
+                    !tag.startsWith('v') || !Version(tag.mid(1))) continue;
+                const auto version = updates::numeric(tag);
+                if (version > highest) { best = obj; highest = version; }
+            }
+            if (best.isEmpty()) { setState(State::Idle, QStringLiteral("最近 100 次发布中暂无符合此渠道的版本")); return; }
+            selected = QJsonDocument(best).toJson(QJsonDocument::Compact);
+        }
         QString error;
-        if (!parseRelease(data, repository_, mode_, release_, error)) { fail(error); return; }
-        if (!newer(release_.version, currentVersion_)) { setState(State::Idle, QStringLiteral("当前已是最新版本 · %1").arg(currentVersion_)); return; }
+        if (!parseRelease(selected, repository_, mode_, release_, error)) { fail(error); return; }
+        if (!newer(release_.version, currentVersion_)) {
+            setState(State::Idle, QStringLiteral("已是当前渠道最新版本 · %1").arg(currentVersion_));
+            return;
+        }
 #ifdef Q_OS_MACOS
-        if (release_.package.isEmpty()) { setState(State::Idle, QStringLiteral("当前版本 %1 · 暂无新版 macOS 安装包").arg(currentVersion_)); return; }
+        if (release_.package.isEmpty()) {
+            setState(State::Idle, QStringLiteral("当前版本 %1 · 暂无新版 macOS 安装包").arg(currentVersion_));
+            return;
+        }
+        if (!canDownload()) {
+            setState(State::Available, QStringLiteral("版本 %1 需从发行页手动下载").arg(release_.version));
+            return;
+        }
 #else
-        if (release_.package.isEmpty() || release_.checksums.isEmpty() || release_.size <= 0 || release_.size > 512LL * 1024 * 1024) { fail(QStringLiteral("新版本 %1 缺少可校验的更新包").arg(release_.version)); return; }
+        if (!canDownload()) { fail(QStringLiteral("新版本 %1 缺少可校验的更新包").arg(release_.version)); return; }
 #endif
-        setState(State::Available, QStringLiteral("发现新版本 %1").arg(release_.version));
+        const bool prefetch = automatic && autoCheck_ && autoDownload() &&
+            settings_.value("Updates/Cancelled").toString() != release_.version &&
+            updates::Session::downloadDue(settings_.value("Updates/FetchedAt").toDateTime(), QDateTime::currentDateTimeUtc());
+        if (prefetch || settings_.value("Updates/CachedName").toString() == release_.filename) {
+            fetchPackage(!prefetch);
+        } else {
+            setState(State::Available, QStringLiteral("发现新版本 %1").arg(release_.version));
+        }
     });
 }
+
 void UpdateManager::download() {
+    if (state_ != State::Available && state_ != State::DownloadFailed) return;
+    if (canDownload()) fetchPackage(false);
 #ifdef Q_OS_MACOS
-    if (state_ == State::Available) QDesktopServices::openUrl(release_.page);
-#else
-    if ((state_ != State::Available && state_ != State::DownloadFailed) || !newer(release_.version, currentVersion_) || release_.package.isEmpty() || release_.checksums.isEmpty() ||
-        release_.size <= 0 || release_.size > 512LL * 1024 * 1024) return;
-    received_ = 0; packagePath_.clear(); workDirectory_.clear(); setState(State::Downloading, QStringLiteral("正在获取更新校验值…"));
-    fetch(release_.checksums, 1024 * 1024, [this](const QByteArray& data) {
-        if (!parseChecksum(data, release_.filename, checksum_)) { fail(QStringLiteral("更新校验清单无效")); return; }
-        startPackageDownload();
-    }, release_.checksumsApi);
+    else if (!release_.page.isEmpty()) QDesktopServices::openUrl(release_.page);
 #endif
 }
-#ifdef Q_OS_WIN
+
+bool UpdateManager::restoreCached() {
+    const auto folder = settings_.value("Updates/CachedFolder").toString();
+    if (!folder.startsWith(release_.version + '-') || QUuid(folder.mid(release_.version.size() + 1)).isNull()) return false;
+    const auto directory = QDir(cacheDirectory_).filePath(folder);
+    const auto path = QDir(directory).filePath(release_.filename);
+    if (QFileInfo(directory).isSymLink() || QFileInfo(path).isSymLink() ||
+        !updates::ArchiveDownload::matches(path, release_.size, checksum_)) return false;
+    workDirectory_ = directory;
+    packagePath_ = path;
+    received_ = release_.size;
+    setState(State::Ready, QStringLiteral("版本 %1 已缓存并通过校验").arg(release_.version));
+    return true;
+}
+
+void UpdateManager::fetchPackage(bool cacheOnly) {
+    received_ = 0;
+    packagePath_.clear();
+    workDirectory_.clear();
+    setState(State::Downloading, QStringLiteral("正在获取更新校验值…"));
+    fetch(release_.checksums, 1024 * 1024, [this, cacheOnly](const QByteArray& data) {
+        if (!parseChecksum(data, release_.filename, checksum_)) { fail(QStringLiteral("更新校验清单无效")); return; }
+        if (restoreCached()) return;
+        if (cacheOnly) {
+            settings_.remove("Updates/CachedName");
+            setState(State::Available, QStringLiteral("发现新版本 %1").arg(release_.version));
+            return;
+        }
+        startPackageDownload();
+    }, release_.checksumsApi);
+}
+
 void UpdateManager::startPackageDownload(bool useApi) {
     received_ = 0;
     if (workDirectory_.isEmpty()) workDirectory_ = QDir(cacheDirectory_).filePath(release_.version + '-' + QUuid::createUuid().toString(QUuid::WithoutBraces));
@@ -225,13 +384,18 @@ void UpdateManager::startPackageDownload(bool useApi) {
         startPackageDownload(true);
         if (state_ == State::Downloading) setState(State::Downloading, error + QStringLiteral("，正在通过 GitHub 备用入口重新下载…"));
     };
-    const auto consume = [this, reply, retryOrFail] {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto consume = [this, reply, retryOrFail, elapsed] {
         if (reply_ != reply || !file_ || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return;
         if (!reply->bytesAvailable()) return;
         const auto bytes = reply->readAll(); received_ += bytes.size();
         if (received_ > release_.size) { retryOrFail(QStringLiteral("更新包超过发布大小（%1 / %2 字节）").arg(received_).arg(release_.size)); return; }
         if (file_->write(bytes) != bytes.size()) { fail(QStringLiteral("无法写入更新包：%1").arg(file_->errorString())); return; }
-        hash_->addData(bytes); status_ = QStringLiteral("正在下载更新 · %1%").arg(release_.size ? received_ * 100 / release_.size : 0); emit changed();
+        hash_->addData(bytes);
+        const auto speed = received_ * 1000 / qMax<qint64>(1, elapsed.elapsed());
+        status_ = QStringLiteral("正在下载 · %1% · %2/s").arg(received_ * 100 / release_.size).arg(QLocale().formattedDataSize(speed));
+        emit changed();
     };
     connect(reply, &QIODevice::readyRead, this, consume);
     connect(reply, &QNetworkReply::finished, this, [this, reply, consume, retryOrFail] {
@@ -243,14 +407,19 @@ void UpdateManager::startPackageDownload(bool useApi) {
         if (hash_->result().toHex() != checksum_) { retryOrFail(QStringLiteral("更新包与发布清单的 SHA-256 不一致")); return; }
         if (!file_->commit()) { fail(QStringLiteral("无法保存已校验的更新包")); return; }
         packagePath_ = file_->fileName(); file_.reset(); hash_.reset(); reply_ = nullptr; reply->deleteLater();
+        settings_.setValue("Updates/CachedName", release_.filename);
+        settings_.setValue("Updates/CachedFolder", QDir(workDirectory_).dirName());
+        settings_.setValue("Updates/FetchedAt", QDateTime::currentDateTimeUtc());
+        settings_.remove("Updates/Cancelled");
         setState(State::Ready, QStringLiteral("版本 %1 已下载并通过校验，可以安装").arg(release_.version));
     });
 }
-#endif
 void UpdateManager::cancel() {
     if (state_ != State::Checking && state_ != State::Downloading) return;
+    const bool checking = state_ == State::Checking;
+    if (!checking) settings_.setValue("Updates/Cancelled", release_.version);
     discardTransfer();
-    setState(release_.package.isEmpty() ? State::Idle : State::Available, QStringLiteral("已取消更新下载"));
+    setState(checking ? State::Idle : State::Available, checking ? QStringLiteral("已取消检查") : QStringLiteral("已取消更新下载"));
 }
 #ifdef Q_OS_WIN
 void UpdateManager::stopInstallationMonitor() {
@@ -283,10 +452,23 @@ void UpdateManager::pollInstallation() {
         setState(State::Ready, QStringLiteral("更新组件已退出，但未返回有效结果。可以重试安装"));
     }
 }
+#endif
+
 bool UpdateManager::install(QString& error) {
     error.clear();
     if (state_ != State::Ready || packagePath_.isEmpty()) { error = QStringLiteral("请先下载并校验更新"); return false; }
     const auto reject = [&](const QString& message) { error = message; setState(State::Ready, message); return false; };
+    if (QFileInfo(packagePath_).isSymLink() || !updates::ArchiveDownload::matches(packagePath_, release_.size, checksum_)) {
+        packagePath_.clear();
+        error = QStringLiteral("更新包已变更，请重新下载");
+        setState(State::DownloadFailed, error);
+        return false;
+    }
+#ifdef Q_OS_MACOS
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath_)))
+        return reject(QStringLiteral("无法打开磁盘映像，请重试"));
+    setState(State::Ready, QStringLiteral("请退出应用后，将磁盘映像中的应用拖到“应用程序”"));
+#else
     if (mode_ == "portable") {
         QTemporaryFile writable(QDir(applicationDirectory_).filePath(".7zipcontext-write-XXXXXX"));
         if (!writable.open()) return reject(QStringLiteral("程序目录不可写，请将便携版放在可写目录后更新"));
@@ -313,14 +495,11 @@ bool UpdateManager::install(QString& error) {
     stopInstallationMonitor();
     if (!process.startDetached(&helperPid_)) return reject(QStringLiteral("无法启动更新组件"));
     helperProcessHandle_ = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(helperPid_));
-    QSettings(SettingsPath(), QSettings::IniFormat).setValue("Updates/ResultFile", installResultPath_);
+    settings_.setValue("Updates/ResultFile", installResultPath_);
     setState(State::Installing, QStringLiteral("正在安装更新，程序将重新启动…"));
-    installMonitor_.start(); return true;
-}
-
-#else
-bool UpdateManager::install(QString& error) {
-    error = QStringLiteral("请打开下载的磁盘映像，将应用拖到应用程序目录");
-    return false;
-}
+    installMonitor_.start();
 #endif
+    settings_.setValue("updates/confirmed", "v" + release_.version);
+    settings_.sync();
+    return true;
+}

@@ -1,4 +1,5 @@
 #include "ArchiveWindow.h"
+#include "notes_dialog.h"
 #include "theme/dark_style.h"
 #include "theme/magpie_shell.h"
 #include "theme/segmented_tabs.h"
@@ -16,6 +17,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QScreen>
 #include <QScopedValueRollback>
@@ -55,6 +57,8 @@ QString ShellStyle() {
         QToolButton[shellTool="true"] { background: transparent; border: 0; padding: 0; }
         QToolButton[shellTool="true"]:hover, QToolButton[shellTool="true"]:checked { background: #2d2d33; }
         QToolButton[shellTool="true"]:focus { border: 0; }
+        QToolButton#updateBadge { background:#323347; color:#b8c2ff; border:none; font-weight:600; padding:4px 8px; border-radius:7px; }
+        QToolButton#updateBadge:hover { background:#40435a; }
         QPushButton#startExtraction, QPushButton#startCompression { min-height: 32px; }
         QLineEdit { placeholder-text-color: #92929e; }
         QScrollBar[scrollable="false"]::handle { background: transparent; }
@@ -389,6 +393,7 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
     }
     shell_ = new desktop::MagpieShell(compact_, this); layout->addWidget(shell_, 1);
     if (popupHeader) {
+        popupHeader->insertWidget(2, shell_->updateBadge);
         popupHeader->insertWidget(popupHeader->count() - 1, shell_->refresh);
         popupHeader->addWidget(shell_->settings);
         auto* close = new QToolButton; close->setObjectName(QStringLiteral("closePopup"));
@@ -425,6 +430,15 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
     connect(cancelScan_, &QPushButton::clicked, &controller_, &ArchiveController::cancel);
     connect(shell_->refresh, &QToolButton::clicked, &controller_, &ArchiveController::rescan);
     connect(shell_->panel, &QToolButton::clicked, this, &ArchiveWindow::quickPanelRequested);
+    connect(shell_->updateBadge, &QToolButton::clicked, this, [this] {
+        shell_->search->clear();
+        navigate("about");
+        const auto state = controller_.updates().state();
+        if (state == UpdateManager::State::Ready && !controller_.busy()) installUpdate_->click();
+        else if (state == UpdateManager::State::Available || state == UpdateManager::State::DownloadFailed)
+            openUpdateNotes(NotesMode::Download);
+        else if (state != UpdateManager::State::Downloading) openUpdateNotes(NotesMode::Preview);
+    });
     connect(shell_->search, &QLineEdit::textChanged, this, &ArchiveWindow::filterSettings);
     connect(&controller_, &ArchiveController::queueChanged, this, &ArchiveWindow::refreshQueues);
     connect(&controller_, &ArchiveController::taskRowsChanged, this, [this](const QSet<int>& rows) {
@@ -433,6 +447,7 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
     });
     connect(&controller_, &ArchiveController::optionsChanged, this, &ArchiveWindow::syncOptions);
     connect(&controller_, &ArchiveController::busyChanged, this, &ArchiveWindow::syncBusy);
+    connect(&controller_, &ArchiveController::busyChanged, this, &ArchiveWindow::showUpgradeOnce);
     connect(&controller_, &ArchiveController::progressChanged, this, [this] {
         if (isVisible() && page_ == "tasks") syncProgress();
     });
@@ -943,15 +958,55 @@ QWidget* ArchiveWindow::makeSettingsPage(bool about) {
         updateRow->setProperty("searchText", QStringLiteral("在线更新 检查更新 下载更新 安装并重启"));
         for (auto* label : updateRow->findChildren<QLabel*>()) if (label->property("settingDescription").toBool()) updateStatus_ = label;
         updateStatus_->setObjectName("updateStatus");
-        autoUpdate_ = Segments("autoCheckUpdates", {QStringLiteral("关闭"), QStringLiteral("开启")});
-        Row(updates, QStringLiteral("启动时自动检查更新"), {}, autoUpdate_, true);
+        auto& manager = controller_.updates();
+        openNotes_ = Button(QStringLiteral("打开"), "showReleaseNotes");
+        Row(updates, QStringLiteral("更新内容"), QStringLiteral("上次更新以来的改动和历史版本"), openNotes_);
+        const auto pick = [this, updates](const char* name, const QString& title, const QStringList& texts,
+                                          const QStringList& values, auto apply) {
+            auto* combo = new ComboBox;
+            combo->setObjectName(QString::fromLatin1(name));
+            combo->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+            for (int i = 0; i < texts.size(); ++i) combo->addItem(texts[i], values[i]);
+            Row(updates, title, {}, combo);
+            connect(combo, &QComboBox::currentIndexChanged, this, [this, combo, apply] {
+                if (!synchronizing_) apply(controller_.updates(), combo->currentData().toString());
+            });
+            return combo;
+        };
+        notesWhen_ = pick("showNotesWhen", "何时显示更新内容", {"更新前", "更新后", "关闭"}, {"before", "after", "off"},
+            [](UpdateManager& m, const QString& value) { m.setNotesWhen(value); });
+        const auto toggle = [this, updates](const char* name, const QString& title, const QString& description, auto setter, bool last = false) {
+            auto* bar = Segments(name, {QStringLiteral("关闭"), QStringLiteral("开启")});
+            Row(updates, title, description, bar, last);
+            connect(bar, &QTabBar::currentChanged, this, [this, setter](int index) {
+                if (!synchronizing_) (controller_.updates().*setter)(index == 1);
+            });
+            return bar;
+        };
+        showBadge_ = toggle("showUpdateBadge", "顶栏更新按钮", "有新版时显示在主窗口和快捷面板", &UpdateManager::setShowBadge);
+        autoUpdate_ = toggle("autoCheckUpdates", "自动检查更新", "启动后及指定间隔检查新版本", &UpdateManager::setAutoCheck);
+        interval_ = pick("checkInterval", "检查间隔", {"30 分钟", "1 小时", "6 小时", "24 小时"}, {"30", "60", "360", "1440"},
+            [](UpdateManager& m, const QString& value) { m.setIntervalMinutes(value.toInt()); });
+        channel_ = pick("updateChannel", "更新渠道", {"每个版本", "每日版", "稳定版"}, {"every", "daily", "stable"},
+            [](UpdateManager& m, const QString& value) { m.setChannel(value); });
+        channel_->setToolTip(QStringLiteral("每日版每天选取一次。稳定版每周选取已发布至少三天的正式版本。"));
+        autoDownload_ = toggle("autoDownloadUpdate", "自动下载更新", "后台每 24 小时最多下载一次，安装前仍需确认",
+                               &UpdateManager::setAutoDownload, true);
         layout->addWidget(updates);
-        updateNotes_ = Label({}, true); updateNotes_->setObjectName("updateNotes"); updateNotes_->setWordWrap(true); layout->addWidget(updateNotes_);
-        connect(checkUpdate_, &QPushButton::clicked, &controller_.updates(), &UpdateManager::check);
-        connect(downloadUpdate_, &QPushButton::clicked, &controller_.updates(), &UpdateManager::download);
-        connect(cancelUpdate_, &QPushButton::clicked, &controller_.updates(), &UpdateManager::cancel);
-        connect(installUpdate_, &QPushButton::clicked, &controller_, &ArchiveController::installUpdate);
-        connect(autoUpdate_, &QTabBar::currentChanged, this, [this](int index) { if (!synchronizing_) controller_.updates().setAutoCheck(index == 1); });
+        connect(checkUpdate_, &QPushButton::clicked, &manager, &UpdateManager::check);
+        connect(cancelUpdate_, &QPushButton::clicked, &manager, &UpdateManager::cancel);
+        connect(openNotes_, &QPushButton::clicked, this, [this] { openUpdateNotes(NotesMode::Preview); });
+        connect(downloadUpdate_, &QPushButton::clicked, this, [this] {
+            if (controller_.updates().notesWhen() == "before") openUpdateNotes(NotesMode::Download);
+            else controller_.updates().download();
+        });
+        connect(installUpdate_, &QPushButton::clicked, this, [this] {
+            if (controller_.updates().notesWhen() == "before") openUpdateNotes(NotesMode::Install);
+            else if (QMessageBox::question(this, installUpdate_->text(),
+                QStringLiteral("确认%1 v%2？").arg(installUpdate_->text(), controller_.updates().release().version),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+                controller_.installUpdate();
+        });
     }
     if (!about) {
         auto* actions = new QHBoxLayout; actions->addStretch(); auto* quit = Button(QStringLiteral("退出应用"), "quitApplication"); actions->addWidget(quit); layout->addLayout(actions);
@@ -1177,24 +1232,130 @@ void ArchiveWindow::syncStatus() {
     cancelScan_->setVisible(controller_.scanningInputs() && page_ != "tasks");
     cancelScan_->setEnabled(!controller_.cancelling());
 }
+void ArchiveWindow::showUpgradeOnce() {
+    if (compact_ || !isVisible() || controller_.busy() || QApplication::activeModalWidget()) return;
+    if (controller_.updates().takeAutomaticNotes()) openUpdateNotes(NotesMode::Automatic);
+}
+
+void ArchiveWindow::openUpdateNotes(NotesMode mode) {
+    if (QApplication::activeModalWidget()) return;
+    auto& manager = controller_.updates();
+    const bool automatic = mode == NotesMode::Automatic;
+    const bool pending = !automatic && manager.pending();
+    const auto target = pending ? "v" + manager.release().version : manager.currentTag();
+    updates::NotesDialog::Options options;
+    options.current = manager.currentTag();
+    options.target = target;
+    options.after = manager.previousTag();
+    options.automatic = automatic;
+    options.details = QStringLiteral("发行页");
+    if (mode == NotesMode::Download) options.action = downloadUpdate_->text();
+    if (mode == NotesMode::Install) options.action = installUpdate_->text();
+    if (page_ == "extract") options.interests = {"extract", "archive", "解压"};
+    if (page_ == "compress") options.interests = {"compress", "压缩"};
+    auto* dialog = new updates::NotesDialog(options, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    connect(dialog, &updates::NotesDialog::quietToday, &manager, &UpdateManager::setQuietToday);
+    connect(dialog, &updates::NotesDialog::detailsRequested, this, [this](const QString& tag) {
+        QDesktopServices::openUrl(controller_.updates().feed().page(tag));
+    });
+    if (mode == NotesMode::Install || mode == NotesMode::Download) {
+        const auto valid = [this, target, mode] {
+            const auto& m = controller_.updates();
+            if (target != "v" + m.release().version) return false;
+            if (mode == NotesMode::Install) return m.state() == UpdateManager::State::Ready && !controller_.busy();
+            return m.state() == UpdateManager::State::Available || m.state() == UpdateManager::State::DownloadFailed;
+        };
+        const auto refreshAction = [dialog, valid] {
+            const bool enabled = valid();
+            dialog->setActionEnabled(enabled, enabled ? QString{} : QStringLiteral("任务运行中或版本已变化，请稍后重试"));
+        };
+        refreshAction();
+        connect(&controller_, &ArchiveController::busyChanged, dialog, refreshAction);
+        connect(&manager, &UpdateManager::changed, dialog, refreshAction);
+        connect(dialog, &QDialog::accepted, this, [this, valid, mode] {
+            if (!valid()) return;
+            if (mode == NotesMode::Install) controller_.installUpdate();
+            else controller_.updates().download();
+        });
+    }
+    updates::History fallback;
+    const auto installed = manager.installedNotes();
+    if (!pending && !installed.isEmpty() && installed.first().version == target) {
+        dialog->setHistory(installed);
+        if (automatic && updates::groupChanges(updates::selectRange(installed, options.after, target)).isEmpty()) {
+            dialog->deleteLater();
+            return;
+        }
+        dialog->show();
+        return;
+    }
+    if (pending && !manager.release().notes.isEmpty())
+        fallback.append(updates::parseMarkdown(target, manager.release().notes, {QStringLiteral("安装包说明")}));
+    const auto load = [this, weak = QPointer<updates::NotesDialog>(dialog), target, automatic, fallback, installed](bool refresh) {
+        auto& feed = controller_.updates().feed();
+        weak->setHistory(fallback + feed.cached() + installed, QStringLiteral("正在读取更新内容…"));
+        feed.notes(target, [this, weak, target, automatic, fallback, installed](updates::History items, QString error) {
+            if (!weak) return;
+            items += installed;
+            if (!fallback.isEmpty() && (items.isEmpty() || items.first().version != target)) items.prepend(fallback.first());
+            if (automatic && !weak->isVisible()) {
+                const auto range = updates::selectRange(items, controller_.updates().previousTag(), target);
+                if (!isVisible() || controller_.busy() || QApplication::activeModalWidget() ||
+                    controller_.updates().notesWhen() == "off" || updates::groupChanges(range).isEmpty()) {
+                    weak->deleteLater();
+                    return;
+                }
+                weak->show();
+            }
+            const bool failed = !error.isEmpty();
+            if (failed && !items.isEmpty()) error = QStringLiteral("暂时无法刷新，显示已有记录 · ") + error;
+            weak->setHistory(items, error, failed);
+        }, refresh);
+    };
+    connect(dialog, &updates::NotesDialog::retryRequested, dialog, [load] { load(true); });
+    if (!automatic) dialog->show();
+    load(false);
+}
+
 void ArchiveWindow::syncUpdates() {
     if (!updateStatus_) return;
     auto& update = controller_.updates();
-    updateStatus_->setText(update.status()); updateNotes_->setText(update.release().notes); updateNotes_->setVisible(!update.release().notes.isEmpty());
+    using State = UpdateManager::State;
+    updateStatus_->setText(update.status());
+    shell_->updateBadge->setVisible(update.pending() && update.showBadge());
+    shell_->updateBadge->setText(update.state() == State::Ready ? QStringLiteral("更新就绪") :
+                                 update.state() == State::Downloading ? QStringLiteral("下载中") : QStringLiteral("更新"));
+    shell_->updateBadge->setToolTip(update.status());
+    openNotes_->setEnabled(update.state() != State::Installing);
     checkUpdate_->setEnabled(!update.busy());
     const bool retry = update.state() == UpdateManager::State::DownloadFailed;
     checkUpdate_->setVisible(update.state() == UpdateManager::State::Idle || update.state() == UpdateManager::State::Error || retry);
 #ifdef Q_OS_MACOS
-    downloadUpdate_->setText(QStringLiteral("打开发行页"));
+    installUpdate_->setText(QStringLiteral("打开磁盘映像"));
+    installUpdate_->setAccessibleName(installUpdate_->text());
+    if (!update.canDownload()) downloadUpdate_->setText(QStringLiteral("打开发行页"));
+    else downloadUpdate_->setText(retry ? QStringLiteral("重新下载") : QStringLiteral("下载更新"));
 #else
     downloadUpdate_->setText(retry ? QStringLiteral("重新下载") : QStringLiteral("下载更新"));
 #endif
     downloadUpdate_->setVisible(update.state() == UpdateManager::State::Available || retry);
     installUpdate_->setVisible(update.state() == UpdateManager::State::Ready);
     installUpdate_->setEnabled(!controller_.busy());
-    installUpdate_->setToolTip(controller_.busy() ? QStringLiteral("当前任务结束后可以安装更新") : QStringLiteral("安装时关闭程序，完成后重新启动"));
+    installUpdate_->setToolTip(controller_.busy() ? QStringLiteral("当前任务结束后可以安装更新") : installUpdate_->text());
+    downloadUpdate_->setAccessibleName(downloadUpdate_->text());
     cancelUpdate_->setVisible(update.state() == UpdateManager::State::Checking || update.state() == UpdateManager::State::Downloading);
-    const QScopedValueRollback<bool> syncing(synchronizing_, true); autoUpdate_->setCurrentIndex(update.autoCheck() ? 1 : 0);
+    const QScopedValueRollback<bool> syncing(synchronizing_, true);
+    autoUpdate_->setCurrentIndex(update.autoCheck() ? 1 : 0);
+    showBadge_->setCurrentIndex(update.showBadge() ? 1 : 0);
+    autoDownload_->setCurrentIndex(update.autoDownload() ? 1 : 0);
+    autoDownload_->setEnabled(update.autoCheck());
+    interval_->setEnabled(update.autoCheck());
+    channel_->setEnabled(!update.busy());
+    interval_->setCurrentIndex(interval_->findData(QString::number(update.intervalMinutes())));
+    channel_->setCurrentIndex(channel_->findData(update.channel()));
+    notesWhen_->setCurrentIndex(notesWhen_->findData(update.notesWhen()));
     if (page_ == "about") filterSettings();
 }
 void ArchiveWindow::syncProgress() {
@@ -1256,7 +1417,6 @@ void ArchiveWindow::filterSettings() {
             row->setProperty("settingsLastRow", last); row->style()->unpolish(row); row->style()->polish(row);
         }
     }
-    if (page_ == "about") updateNotes_->setVisible(query.isEmpty() && !controller_.updates().release().notes.isEmpty());
     if (auto* empty = page->findChild<QLabel*>("settingsNoResults")) empty->setVisible(matches == 0);
 }
 void ArchiveWindow::run(ArchiveController::Operation operation) {
@@ -1317,6 +1477,7 @@ bool ArchiveWindow::event(QEvent* event) {
 }
 void ArchiveWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    if (!compact_) QTimer::singleShot(300, this, &ArchiveWindow::showUpgradeOnce);
     if (tasksPending_) refreshTasks();
     syncProgress();
     alignPages();

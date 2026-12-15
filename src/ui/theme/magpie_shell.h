@@ -87,7 +87,7 @@ public:
     QStackedWidget *pages;
     QVBoxLayout *bodyLayout;
     QLineEdit *search;
-    QToolButton *refresh, *settings, *panel;
+    QToolButton *refresh, *settings, *panel, *updateBadge;
     std::function<void(const QString &)> navigate;
 
     explicit MagpieShell(bool compact = false, QWidget *parent = nullptr) : QWidget(parent), compact_(compact) {
@@ -113,14 +113,19 @@ public:
         panel = tool(HeaderIcon::Panel, "openQuickPanel", QStringLiteral("打开快捷面板"));
         refresh = tool(HeaderIcon::Refresh, "refreshArchives", QStringLiteral("重新识别压缩包"));
         settings = tool(HeaderIcon::Settings, "nav_settings", QStringLiteral("设置"));
+        updateBadge = new QToolButton(this);
+        updateBadge->setObjectName("updateBadge");
+        updateBadge->setAccessibleName(QStringLiteral("查看软件更新"));
+        updateBadge->hide();
         settings->setCheckable(true);
         connect(settings, &QToolButton::clicked, this, [this] {
             Select(QStringLiteral("general"));
             if (navigate) navigate(QStringLiteral("general"));
         });
         if (!compact) {
-            auto *left = new QWidget; left->setFixedWidth(60);
+            auto *left = new QWidget; left->setFixedWidth(144);
             auto *row = new QHBoxLayout(left); row->setContentsMargins(5, 0, 0, 0); row->addWidget(panel); row->addStretch();
+            row->insertWidget(1, updateBadge);
             bar->addWidget(left); bar->addStretch();
         } else panel->hide();
         primary_ = new NavigationStrip(true, navigation);
@@ -133,9 +138,9 @@ public:
         bar->addWidget(primary_, compact ? 1 : 0);
         if (!compact) {
             bar->addStretch();
-            auto *right = new QWidget; right->setFixedWidth(60);
+            auto *right = new QWidget; right->setFixedWidth(144);
             auto *row = new QHBoxLayout(right); row->setContentsMargins(0, 0, 0, 0); row->setSpacing(2);
-            row->addWidget(refresh); row->addWidget(settings); bar->addWidget(right);
+            row->addStretch(); row->addWidget(refresh); row->addWidget(settings); bar->addWidget(right);
         }
         layout->addWidget(navigation);
 

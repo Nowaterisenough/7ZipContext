@@ -6,7 +6,7 @@
 
 Apple Silicon 版本面向 macOS 14.4 及以上。打开 DMG，将 `7-Zip Context.app` 拖到“应用程序”。可以拖入文件和文件夹，也可以在 Finder 选中文件后，从右键菜单的“服务”选择“7-Zip Context 解压并整理”或“7-Zip Context 添加到压缩包”。菜单栏提供快捷面板和退出入口。
 
-密码库文件位于 `~/Library/Application Support/7ZipContext/password-lists.dat`，密钥保存在当前用户的钥匙串中。Mac 版检测到新版 DMG 后可打开 GitHub 发行页下载安装。
+密码库文件位于 `~/Library/Application Support/7ZipContext/password-lists.dat`，密钥保存在当前用户的钥匙串中。Mac 版可以下载并校验对应的 DMG，确认后打开磁盘映像。请退出应用并手动拖动替换。缺少校验清单的旧版仍可从发行页下载。
 
 本地构建需要 Xcode Command Line Tools、CMake 和 Qt 6.12.1。将 `QT_ROOT_DIR` 指向 Qt 的 `macos` 目录。
 
@@ -18,7 +18,7 @@ ctest --test-dir build/mac --output-on-failure
 cmake --build build/mac --target mac-package
 ```
 
-`build/mac/dist` 中包含已打包 Qt 运行库的应用和磁盘映像。`macOS` 工作流将临时签名的 DMG 上传到 Actions 构建产物。
+`build/mac/dist` 中包含已打包 Qt 运行库的应用和磁盘映像。`macOS` 工作流生成包含临时签名应用的 DMG 和 SHA-256 清单。正式发布时与两个 Windows 构建使用同一版本号。
 
 ## 界面与使用
 
@@ -63,7 +63,15 @@ cmake --build build/mac --target mac-package
 
 ## 在线更新
 
-进入“设置 → 关于 → 在线更新”检查版本、下载更新，然后点击“安装并重启”。默认在启动后检查正式版，也可关闭自动检查。解压、压缩或扫描任务运行时不能安装更新。命令行自动解压及启动检查不会触发在线更新。
+进入“设置 → 关于”查看更新内容或检查更新。主窗口与快捷面板共用版本、下载进度和偏好。默认启动 4 秒后及每 6 小时检查正式版，发现新版时在顶栏提示。可选择 30 分钟、1 小时、6 小时或 24 小时的间隔，关闭自动检查后仍可手动检查。命令行自动解压及冒烟测试不会启动更新计时器。
+
+- “每个版本”跟随 GitHub 最新正式版。“每日版”选取最近一次 UTC 20:00 前发布的最高版本。“稳定版”选取本周一 UTC 00:00 时已发布至少 72 小时的最高版本。后两者查看最近 100 条发布记录，均排除草稿、预发布和不符合项目格式的标签。
+- “更新内容”优先显示当前版本到待安装版本之间的变化。没有待安装版本时显示上次升级的变化。右上角可切换到当前版本及之前 10、20、50 或 100 个版本。跨版本按类别合并去重，标注来源版本。文档和构建信息可以展开查看。
+- “何时显示更新内容”可选更新前、更新后或关闭。手动打开日志不受影响。更新后的提示只在主窗口可见且空闲时显示，支持“今天不再弹出”。
+- 自动下载默认关闭。开启后每 24 小时最多主动下载一次，取消的版本等待手动重试。下载完成后不会自行安装。Windows 点击“安装并重启”，macOS 点击“打开磁盘映像”。解压、压缩或扫描任务运行期间不能安装。
+- 重新启动后，会按这个版本的校验清单验证已有下载，校验通过可直接复用。安装前再次校验，内容发生变化需重新下载。
+
+通用组件、内置日志与跨项目同步方式见[更新组件说明](components/updates/README.md)。
 
 更新来源为项目 GitHub Releases。下载前核对仓库与版本对应的附件名称，下载后校验长度和 `SHA256SUMS.txt` 中的 SHA-256；下载可取消，校验失败不能安装。当前公开版本尚未提供对应更新附件时，会明确提示缺少可校验更新包。
 
@@ -119,7 +127,7 @@ CLI 默认整理媒体并清理其他解压文件；加上 `--keep-layout` 可�
 
 ## 构建
 
-要求 Windows 11、CMake 3.20+、Qt 6.6+（Widgets、Network、Svg、Test），以及与 Qt ABI 匹配、支持 C++20 的 MSVC 或 MinGW-w64。优先从已有 `CMakeCache.txt`、`qmake6 -query QT_INSTALL_PREFIX` 或 Qt 安装目录发现工具链。首次构建需要初始化已固定版本的子模块：
+要求 Windows 11、CMake 3.21+、Qt 6.6+（Widgets、Network、Svg、Test），以及与 Qt ABI 匹配、支持 C++20 的 MSVC 或 MinGW-w64。优先从已有 `CMakeCache.txt`、`qmake6 -query QT_INSTALL_PREFIX` 或 Qt 安装目录发现工具链。首次构建需要初始化已固定版本的子模块：
 
 ```powershell
 git submodule update --init --recursive
@@ -163,6 +171,8 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 - `7ZipContext-版本-windows-x64-msvc.msi` / `-msvc-portable.zip`：MSVC 构建的安装包和便携包。
 - `7ZipContext-版本-windows-x64-ucrt.msi` / `-ucrt-portable.zip`：MSYS2 UCRT64 GCC 构建的安装包和便携包。
+- `7ZipContext-版本-macos-arm64.dmg` 包含 Apple Silicon 应用。
+- `changelog.json` 按版本保存分类更新内容，供应用直接读取。
 - 两套 MSI 是同一应用的替代构建；安装同版本的另一套 MSI 会替换现有安装，不并排安装。便携包应解压到各自独立的目录。
 - 旧文件名 `7ZipContext-版本-windows-x64.msi` / `-portable.zip` 保留为 MSVC 包的兼容别名，保证旧版本自动更新可用。新版本在线更新只选择自身工具链的附件。
 - `SHA256SUMS.txt`：发布附件的 SHA-256 校验值。
@@ -170,7 +180,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 工作流在 `windows-latest` 上并行构建 MSVC 和 MSYS2 UCRT64 两个版本，Qt 固定为 6.12.1。MSVC 动态选择最新已安装的稳定 Visual Studio 和最高版本的 C++ 工具集；UCRT64 先完整更新 MSYS2，再安装仓库中的最新 GCC。两套均用 Ninja，记录实际编译器和 Qt 版本。MSVC Qt 使用兼容的 `win64_msvc2022_64` 二进制包，aqtinstall 固定为支持按架构下载的提交 `5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7`；UCRT64 从 pacman 安装 `qt6-base` 和 `qt6-svg`。配置阶段检查两套 Qt 均与指定版本一致；MSYS2 滚动仓库升级 Qt 后应协调更新 Qt 版本，不能静默混用。
 
-两个构建各自运行八组程序测试、Windows PowerShell 更新/回滚测试、原生界面截图和 MSI/便携包校验，并在隔离 runner 上实际安装 MSI、检查启动和右键菜单、卸载并验证清理结果。MSVC 包携带对应 CRT；UCRT64 包递归收集 GCC、Qt 和插件依赖 DLL，并在只保留系统目录的 PATH 下验证启动。两套均通过后，发布合并步骤核对源码提交、版本、工具链及所有文件的 SHA-256，生成统一校验清单，随后一次性发布全部附件。任一构建或校验失败均不发布。WiX 及扩展固定为 6.0.2，Actions 固定到具体提交。每套的日志、截图和包分别保存在带 `msvc` / `ucrt` 后缀的 Actions artifacts，合并产物为 `windows-x64-release`。
+两个 Windows 构建各自运行九组程序测试、Windows PowerShell 更新/回滚测试、原生界面截图和 MSI/便携包校验，并在隔离 runner 上实际安装 MSI、检查启动和右键菜单、卸载并验证清理结果。MSVC 包携带对应 CRT；UCRT64 包递归收集 GCC、Qt 和插件依赖 DLL，并在只保留系统目录的 PATH 下验证启动。同一工作流还会调用 macOS 构建并验证 DMG。发布前核对源码提交、版本、工具链和文件摘要，把 DMG 与日志加入统一校验清单，随后一次性发布全部附件。任一构建或校验失败均不发布。WiX 及扩展固定为 6.0.2，Actions 固定到具体提交。每套的日志、截图和包分别保存在带 `msvc` / `ucrt` 后缀的 Actions artifacts，合并产物为 `windows-x64-release`。
 
 无需配置个人访问令牌，发布使用 GitHub 自动提供的 `GITHUB_TOKEN`；只有发布任务请求 `contents: write` 权限。工作流必须先提交并推送到 GitHub 才会触发。
 

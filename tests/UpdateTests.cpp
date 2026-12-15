@@ -14,7 +14,11 @@
 
 namespace {
 const QString Repository = "example/archive";
+#ifdef Q_OS_MACOS
+const QString Filename = "7ZipContext-1.2.0-macos-arm64.dmg";
+#else
 const QString Filename = "7ZipContext-1.2.0-windows-x64-" + QString::fromLatin1(appbuild::Toolchain) + "-portable.zip";
+#endif
 QByteArray Release(qint64 size = 7) {
     const QString base = "https://github.com/" + Repository + "/releases/download/v1.2.0/";
     return QJsonDocument(QJsonObject{{"tag_name", "v1.2.0"}, {"body", "Update notes"},
@@ -74,6 +78,101 @@ class UpdateTests : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void preferencesSurviveRestart() {
+        QTemporaryDir temp;
+        Network network;
+        {
+            UpdateManager old(nullptr, &network, "1.1.0", Repository, temp.path(), temp.path(), "portable");
+            old.setAutoCheck(false);
+            old.setAutoDownload(true);
+            old.setShowBadge(false);
+            old.setIntervalMinutes(30);
+            old.setChannel("daily");
+            old.setNotesWhen("after");
+            old.start();
+            QVERIFY(!old.takeAutomaticNotes());
+        }
+        {
+            UpdateManager next(nullptr, &network, "1.1.7", Repository, temp.path(), temp.path(), "portable");
+            next.start();
+            QVERIFY(!next.autoCheck() && next.autoDownload() && !next.showBadge());
+            QCOMPARE(next.channel(), "daily");
+            QCOMPARE(next.notesWhen(), "after");
+            QCOMPARE(next.intervalMinutes(), 30);
+            QCOMPARE(next.previousTag(), "v1.1.0");
+            QVERIFY(next.takeAutomaticNotes());
+            QVERIFY(!next.takeAutomaticNotes());
+            next.setQuietToday(true);
+        }
+        UpdateManager last(nullptr, &network, "1.1.8", Repository, temp.path(), temp.path(), "portable");
+        last.start();
+        QVERIFY(!last.takeAutomaticNotes());
+        QVERIFY(network.requests.isEmpty());
+    }
+
+    void channelFiltersAndNotesStaySeparate() {
+        QTemporaryDir temp;
+        Network network;
+        UpdateManager manager(nullptr, &network, "1.1.0", Repository, temp.path(), temp.path(), "portable");
+        manager.setChannel("stable");
+        auto selected = QJsonDocument::fromJson(Release()).object();
+        selected["published_at"] = "2024-01-01T00:00:00Z";
+        auto preview = selected; preview["tag_name"] = "v1.3.0"; preview["prerelease"] = true;
+        auto future = selected; future["tag_name"] = "v2.0.0"; future["published_at"] = "2099-01-01T00:00:00Z";
+        auto invalid = selected; invalid["tag_name"] = "v1.3.0.1";
+        network.responses = {{QJsonDocument(QJsonArray{future, preview, invalid, selected}).toJson()}};
+        manager.check();
+        QTRY_COMPARE(manager.state(), UpdateManager::State::Available);
+        QCOMPARE(manager.release().version, "1.2.0");
+        QCOMPARE(network.requests.first().path(), "/repos/example/archive/releases");
+        QVERIFY(manager.pending() && manager.canDownload());
+        const auto original = manager.release().package;
+        const QJsonObject entry{{"type", "fix"}, {"title", "fixed"}};
+        const QJsonObject note{{"version", "v1.2.0"}, {"changes", QJsonArray{entry}}, {"package", "https://example.invalid/other"}};
+        network.responses = {{QJsonDocument(QJsonObject{{"schema", 1}, {"releases", QJsonArray{note}}}).toJson()}};
+        updates::History history;
+        manager.feed().notes("v1.2.0", [&](const updates::History& rows, const QString& error) {
+            QVERIFY(error.isEmpty());
+            history = rows;
+        });
+        QTRY_COMPARE(history.size(), 1);
+        QCOMPARE(history.first().changes.first().title, "fixed");
+        QCOMPARE(manager.release().package, original);
+        manager.setChannel("every");
+        QVERIFY(!manager.pending());
+        QVERIFY(manager.release().package.isEmpty());
+    }
+
+    void cacheVerifiedBeforeReuseAndInstall() {
+        QTemporaryDir temp;
+        Network network;
+        const auto sums = QCryptographicHash::hash("package", QCryptographicHash::Sha256).toHex() + "  " + Filename.toUtf8();
+        QString path;
+        {
+            network.responses = {{Release()}, {sums}, {"package"}};
+            UpdateManager manager(nullptr, &network, "1.1.0", Repository, temp.path(), temp.path(), "portable");
+            manager.check(); QTRY_COMPARE(manager.state(), UpdateManager::State::Available);
+            manager.download(); QTRY_COMPARE(manager.state(), UpdateManager::State::Ready);
+            path = manager.packagePath();
+        }
+        network.responses = {{Release()}, {sums}};
+        UpdateManager next(nullptr, &network, "1.1.0", Repository, temp.path(), temp.path(), "portable");
+        next.check();
+        QTRY_COMPARE(next.state(), UpdateManager::State::Ready);
+        QCOMPARE(next.packagePath(), path);
+        QCOMPARE(network.requests.size(), 5);
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("damaged"), 7); file.close();
+        QString error;
+        QVERIFY(!next.install(error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(next.state(), UpdateManager::State::DownloadFailed);
+        QVERIFY(next.packagePath().isEmpty());
+        network.responses = {{sums}, {"package"}};
+        next.download();
+        QTRY_COMPARE(next.state(), UpdateManager::State::Ready);
+        QVERIFY(next.packagePath() != path);
+    }
     void validatesVersionNumbers() {
         QVERIFY(UpdateManager::newer("1.10.0", "1.9.99"));
         QVERIFY(!UpdateManager::newer("1.2.0", "1.2.0"));
@@ -143,7 +242,9 @@ private slots:
         manager.download(); QTRY_COMPARE(manager.state(), UpdateManager::State::Ready);
         QFile file(manager.packagePath()); QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), payload);
         QCOMPARE(network.requests.size(), 3); QCOMPARE(manager.received(), payload.size());
+#ifdef Q_OS_WIN
         QString error; QVERIFY(!manager.install(error)); QVERIFY(!error.isEmpty()); // Incomplete installations cannot launch the helper.
+#endif
     }
     void rejectsInvalidDownloads_data() {
         QTest::addColumn<QByteArray>("payload"); QTest::addColumn<int>("status"); QTest::addColumn<QUrl>("redirect"); QTest::addColumn<QString>("reason");
@@ -224,6 +325,7 @@ private slots:
         manager.cancel(); QTest::qWait(220); QCOMPARE(manager.state(), UpdateManager::State::Available);
         QCOMPARE(network.requests.size(), 4); QVERIFY(manager.packagePath().isEmpty());
     }
+#ifdef Q_OS_WIN
     void failedInstallRestoresRetryControls_data() {
         QTest::addColumn<QByteArray>("result");
         QTest::newRow("reported-failure") << QByteArray(R"({"success":false,"error":"fixture: parent did not exit"})");
@@ -251,13 +353,21 @@ private slots:
         const QDir work(QFileInfo(manager.packagePath()).absolutePath());
         QCOMPARE(work.entryList({"update-result.previous-*.json"}, QDir::Files).size(), result.isEmpty() ? 0 : 1);
     }
+#endif
     void noDownloadForCurrentVersionOrIncompleteRelease() {
         QTemporaryDir temp; Network network; network.responses = {{Release()}};
         UpdateManager manager(nullptr, &network, "1.2.0", Repository, temp.path(), temp.path(), "portable");
         manager.check(); QTRY_COMPARE(manager.state(), UpdateManager::State::Idle); manager.download(); QCOMPARE(network.requests.size(), 1);
         Network invalid; invalid.responses = {{Release(0)}};
         UpdateManager incomplete(nullptr, &invalid, "1.1.0", Repository, temp.path(), temp.path(), "portable");
-        incomplete.check(); QTRY_COMPARE(incomplete.state(), UpdateManager::State::Error); incomplete.download(); QCOMPARE(invalid.requests.size(), 1);
+        incomplete.check();
+#ifdef Q_OS_MACOS
+        QTRY_COMPARE(incomplete.state(), UpdateManager::State::Available);
+        QVERIFY(!incomplete.canDownload());
+#else
+        QTRY_COMPARE(incomplete.state(), UpdateManager::State::Error); incomplete.download();
+#endif
+        QCOMPARE(invalid.requests.size(), 1);
     }
 };
 QTEST_MAIN(UpdateTests)

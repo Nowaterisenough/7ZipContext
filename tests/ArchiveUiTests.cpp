@@ -23,6 +23,7 @@
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QtTest>
 
 class ArchiveUiTests final : public QObject {
@@ -604,10 +605,28 @@ private slots:
         ArchiveController controller(nullptr, temporary.filePath("library.dat")); controller.rememberGeometry = false;
         ArchiveWindow main(controller), popup(controller, true);
         main.show(); main.navigate("about");
+        auto* channel = main.findChild<QComboBox*>("updateChannel");
+        auto* interval = main.findChild<QComboBox*>("checkInterval");
+        auto* when = popup.findChild<QComboBox*>("showNotesWhen");
+        auto* pref = main.findChild<QTabBar*>("autoDownloadUpdate");
+        QVERIFY(channel && interval && when && pref);
+        const int oldChannel = channel->currentIndex(), oldInterval = interval->currentIndex(), oldWhen = when->currentIndex();
+        channel->setCurrentIndex((oldChannel + 1) % channel->count());
+        interval->setCurrentIndex((oldInterval + 1) % interval->count());
+        when->setCurrentIndex((oldWhen + 1) % when->count());
+        QCOMPARE(popup.findChild<QComboBox*>("updateChannel")->currentIndex(), channel->currentIndex());
+        QCOMPARE(popup.findChild<QComboBox*>("checkInterval")->currentIndex(), interval->currentIndex());
+        QCOMPARE(main.findChild<QComboBox*>("showNotesWhen")->currentIndex(), when->currentIndex());
+        channel->setCurrentIndex(oldChannel);
+        interval->setCurrentIndex(oldInterval);
+        when->setCurrentIndex(oldWhen);
+        QVERIFY(!main.findChild<QToolButton*>("updateBadge")->isVisible());
         auto* automatic = main.findChild<QTabBar*>("autoCheckUpdates"); QVERIFY(automatic);
         const auto previous = automatic->currentIndex() == 1;
         QTest::mouseClick(automatic, Qt::LeftButton, Qt::NoModifier, automatic->tabRect(1 - automatic->currentIndex()).center());
         QCOMPARE(controller.updates().autoCheck(), !previous);
+        QCOMPARE(interval->isEnabled(), !previous);
+        QCOMPARE(pref->isEnabled(), !previous);
         QCOMPARE(popup.findChild<QTabBar*>("autoCheckUpdates")->currentIndex(), previous ? 0 : 1);
         QTest::mouseClick(automatic, Qt::LeftButton, Qt::NoModifier, automatic->tabRect(1 - automatic->currentIndex()).center());
         QVERIFY(main.findChild<QPushButton*>("checkUpdate")->isEnabled());
@@ -615,6 +634,9 @@ private slots:
         auto* search = main.findChild<QLineEdit*>("searchSettings"); search->setText(QStringLiteral("在线更新"));
         QVERIFY(main.findChild<QPushButton*>("checkUpdate")->isVisible());
         QVERIFY(!main.pageWidget(4)->findChild<QLabel*>("settingsNoResults")->isVisible());
+        search->setText(QStringLiteral("更新内容"));
+        QVERIFY(main.findChild<QPushButton*>("showReleaseNotes")->isVisible());
+        QVERIFY(!main.findChild<QPushButton*>("checkUpdate")->isVisible());
         search->setText("no-such-setting"); QVERIFY(!main.findChild<QPushButton*>("checkUpdate")->isVisible());
         QVERIFY(main.pageWidget(4)->findChild<QLabel*>("settingsNoResults")->isVisible());
         QVERIFY(!popup.isVisible());

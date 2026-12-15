@@ -233,11 +233,8 @@ int main(int argc, char** argv) {
     });
 #endif
     tray.show();
+    controller.updates().start();
     dispatch(arguments);
-    QTimer::singleShot(4000, &controller.updates(), [&controller] {
-        auto& updates = controller.updates();
-        if (updates.autoCheck() && updates.state() == UpdateManager::State::Idle) updates.check();
-    });
     const int result = app.exec();
 #ifdef Q_OS_MACOS
     SetFinderServices({});

@@ -50,6 +50,12 @@ jobs:
         shell: pwsh
         run: python tests/ReleasePackagesTests.py
 
+  macos:
+    needs: version
+    uses: ./.github/workflows/macos.yml
+    with:
+      release_version: ${{ needs.version.outputs.version }}
+
   build:
     name: Windows x64 (${{ matrix.toolchain }})
     needs: version
@@ -224,6 +230,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Test release history generation
+        run: python3 tests/ReleaseNotesTests.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: windows-x64-*-packages
@@ -244,7 +252,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [version, assemble]
+    needs: [version, assemble, macos]
     if: >-
       (github.event_name == 'push' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
@@ -257,11 +265,35 @@ jobs:
       group: release-${{ needs.version.outputs.tag }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Download both verified variants
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-x64-release
           path: release
+      - name: Download the Mac build from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-arm64
+          path: mac-release
+
+      - name: Build release notes and combine platform checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/published.txt"
+          python3 tools/release/build_notes.py --tag "$RELEASE_TAG" --published "$RUNNER_TEMP/published.txt" --out release
+          dmg="7ZipContext-$RELEASE_VERSION-macos-arm64.dmg"
+          (cd mac-release && sha256sum "$dmg" | diff - SHA256SUMS-macos.txt)
+          cp "mac-release/$dmg" release/
+          (cd release && sha256sum "$dmg" changelog.json >> SHA256SUMS.txt)
 
       - name: Verify artifact checksums
         working-directory: release
@@ -290,22 +322,19 @@ jobs:
             exit 1
           fi
 
-      - name: Publish MSI, portable ZIP and SHA-256 checksums
+      - name: Publish Windows and Mac releases with changelog and checksums
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ needs.version.outputs.commit }}
           name: 7-Zip Context v${{ needs.version.outputs.version }}
-          generate_release_notes: true
-          body: |
-            两个版本均使用 Qt 6.12：文件名含 msvc 的版本使用最新 MSVC，含 ucrt 的版本使用 MSYS2 UCRT64 GCC。
-            两套 MSI 是同一应用的替代构建，不并排安装。在线更新保持所选工具链。
-            无工具链后缀的安装包和便携包是 MSVC 兼容别名，供旧版自动更新使用。
-            实际编译器和 Qt 版本见各自的 build-info 文件。
+          body_path: release/release-notes.md
           fail_on_unmatched_files: true
           make_latest: true
           files: |
             release/*.msi
             release/*.zip
+            release/*.dmg
+            release/changelog.json
             release/build-info*.json
             release/SHA256SUMS.txt
