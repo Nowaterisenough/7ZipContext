@@ -32,7 +32,11 @@
   </Resources>
 
   <Applications>
-    <Application Id="App" Executable="7ZipContextApp.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application
+      Id="App"
+      Executable="7ZipContextApp.exe"
+      uap10:TrustLevel="mediumIL"
+      uap10:RuntimeBehavior="win32App">
       <uap:VisualElements
         DisplayName="7-Zip Context"
         Description="7-Zip Context for Windows 11"
@@ -68,6 +72,7 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 
 </Package>
