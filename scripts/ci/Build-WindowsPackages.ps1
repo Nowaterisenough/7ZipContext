@@ -114,8 +114,11 @@ try {
         ('201 RCDATA "' + $payload.Replace('\','/') + '"') | Add-Content -LiteralPath $resource -Encoding utf8
         & rc.exe /nologo /fo (Join-Path $work 'NestZip.res') $resource
         if ($LASTEXITCODE -ne 0) { throw 'Cannot bundle the NestZip runtime.' }
-        & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE "/Fo$work\NestZip.obj" "/Fe$launcher" (Join-Path $repository 'installer/NestZip.cpp') (Join-Path $work 'NestZip.res') /link /SUBSYSTEM:WINDOWS user32.lib uuid.lib
+        & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE "/Fo$work\NestZip.obj" "/Fe$launcher" (Join-Path $repository 'installer/NestZip.cpp') (Join-Path $work 'NestZip.res') /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED user32.lib uuid.lib
         if ($LASTEXITCODE -ne 0 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($launcher).ProductVersion -ne $Version) { throw 'NestZip launcher build failed.' }
+        $embedded = Join-Path $work 'launcher.manifest'
+        & mt.exe -nologo "-inputresource:$launcher;#1" "-out:$embedded"
+        if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $embedded -SimpleMatch 'Microsoft.Windows.Common-Controls' -Quiet)) { throw 'Missing embedded TaskDialog dependency.' }
     }
 } finally { Pop-Location }
 
