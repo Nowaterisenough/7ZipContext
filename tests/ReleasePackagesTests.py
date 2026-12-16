@@ -19,7 +19,7 @@ class ReleasePackagesTests(unittest.TestCase):
         self.version = "1.2.3"
         self.commit = "a" * 40
         self.prefix = f"NestZip-{self.version}-windows-x64"
-        self.setup = f"NestZip-{self.version}-windows-x64-Setup.exe"
+        self.setup = "NestZip-windows-x64.exe"
         (self.source / self.setup).write_bytes(b"msvc-setup")
         for toolchain in ("msvc", "ucrt"):
             for suffix in (".msi", "-portable.zip"):

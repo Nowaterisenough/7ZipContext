@@ -182,6 +182,26 @@ jobs:
             Stop-Transcript
           }
 
+      - name: Verify single-file install, repeat launch and uninstall
+        if: matrix.toolchain == 'msvc'
+        run: |
+          $download = (Resolve-Path 'build/release-packages/NestZip-windows-x64.exe').Path
+          $target = Join-Path $env:LOCALAPPDATA 'Programs/NestZip'
+          if (Test-Path -LiteralPath $target) { throw 'Expected a clean user installation directory.' }
+          function Run-Checked($file, $arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+            if (-not $process.WaitForExit(90000)) { throw "Timed out running $file" }
+            if ($process.ExitCode -ne 0) { throw "$file returned $($process.ExitCode)" }
+          }
+          Run-Checked $download '/VERYSILENT'
+          $app = Join-Path $target '7ZipContextApp.exe'
+          if ([Diagnostics.FileVersionInfo]::GetVersionInfo($app).ProductVersion -ne $env:RELEASE_VERSION) { throw 'Wrong version installed.' }
+          $created = (Get-Item $app).CreationTimeUtc
+          Run-Checked $download '--smoke-test'
+          if ((Get-Item $app).CreationTimeUtc -ne $created) { throw 'Second launch replaced the installation.' }
+          Run-Checked (Join-Path $target 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if (Test-Path -LiteralPath $app) { throw 'User uninstall left NestZip behind.' }
+
       - name: Install and uninstall the MSI on the isolated runner
         env:
           TOOLCHAIN: ${{ matrix.toolchain }}

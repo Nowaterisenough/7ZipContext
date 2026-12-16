@@ -54,7 +54,7 @@ def markdown(release):
         lines.extend(["本次重新打包，没有新增提交。", ""])
     lines.extend([
         "## 安装包说明", "",
-        "- Windows x64 双击 Setup.exe，确认目录后即可安装并打开，支持静默更新。另提供 MSVC 和 UCRT64 两种构建的 MSI 和便携 ZIP。",
+        "- Windows x64 双击 NestZip-windows-x64.exe，首次确认安装位置后自动打开，再次双击直接启动已安装的应用。另提供 MSVC 和 UCRT64 两种构建的 MSI 和便携 ZIP。",
         "- 7-Zip Context v1.0.68 及更早版本用户请手动安装一次 NestZip，原有设置和密码库可以继续使用。两套 MSI 使用同一个安装位置。",
         "- Apple Silicon Mac 可打开 DMG 拖入“应用程序”，或运行 `curl -fsSL https://raw.githubusercontent.com/Nowaterisenough/NestZip/main/install.sh | sh`。",
         "- 文件校验值见 SHA256SUMS.txt，历史变更见 changelog.json。", "",

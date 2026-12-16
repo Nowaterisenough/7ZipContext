@@ -103,9 +103,19 @@ try {
     if ($Toolchain -eq 'msvc') {
         $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
         $iscc = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
-        $setup = "NestZip-$Version-windows-x64-Setup"
-        & $iscc /Qp "/DStagingDir=$stage" "/O$output" "/F$setup" (Join-Path $repository 'installer/7ZipContext.iss')
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $output "$setup.exe"))) { throw 'User installer packaging failed.' }
+        $payload = Join-Path $work 'user-install.exe'
+        & $iscc /Qp "/DStagingDir=$stage" "/O$work" /Fuser-install (Join-Path $repository 'installer/7ZipContext.iss')
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $payload)) { throw 'User installer packaging failed.' }
+
+        $launcher = Join-Path $output 'NestZip-windows-x64.exe'
+        $resource = Join-Path $work 'NestZip.rc'
+        $versionInfo = Get-Content -LiteralPath (Join-Path $BuildDirectory 'generated/AppVersion.rc') -Raw
+        $versionInfo.Replace('7ZipContextApp.exe', 'NestZip-windows-x64.exe') | Set-Content -LiteralPath $resource -Encoding utf8
+        ('201 RCDATA "' + $payload.Replace('\','/') + '"') | Add-Content -LiteralPath $resource -Encoding utf8
+        & rc.exe /nologo /fo (Join-Path $work 'NestZip.res') $resource
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot bundle the NestZip runtime.' }
+        & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE "/Fo$work\NestZip.obj" "/Fe$launcher" (Join-Path $repository 'installer/NestZip.cpp') (Join-Path $work 'NestZip.res') /link /SUBSYSTEM:WINDOWS user32.lib uuid.lib
+        if ($LASTEXITCODE -ne 0 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($launcher).ProductVersion -ne $Version) { throw 'NestZip launcher build failed.' }
     }
 } finally { Pop-Location }
 

@@ -6,7 +6,7 @@ NestZip（原 7-Zip Context）是面向 Windows 11 和 macOS 的压缩工作台�
 
 [下载最新正式版](https://github.com/Nowaterisenough/NestZip/releases/latest)
 
-- **Windows x64** 下载以 `Setup.exe` 结尾的单个文件，双击后确认或更改安装目录，点“安装”即可打开 NestZip。默认安装到当前用户目录，支持静默更新。
+- **Windows x64** 双击下载的 EXE，首次确认安装目录后自动打开。再次双击会直接打开同版或更新的已安装应用，安装后可删除下载文件。[下载 NestZip-windows-x64.exe](https://github.com/Nowaterisenough/NestZip/releases/latest/download/NestZip-windows-x64.exe)
 - **macOS Apple Silicon** 可下载 DMG 拖入“应用程序”，或在终端运行下方命令自动安装并打开。系统应用目录不可写时使用 `~/Applications`。重复执行会打开已安装的 NestZip。
 
 ```sh
@@ -183,7 +183,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 发布附件包括：
 
-- `NestZip-版本-windows-x64-Setup.exe` 为 Windows 当前用户安装包，使用 MSVC 构建。安装到 `%LOCALAPPDATA%\Programs\NestZip` 后支持静默更新。
+- `NestZip-windows-x64.exe` 为 Windows 单文件自安装入口，内置 MSVC 版及其运行库。安装到 `%LOCALAPPDATA%\Programs\NestZip` 后支持静默更新。
 - `NestZip-版本-windows-x64-msvc.msi` / `-msvc-portable.zip`：MSVC 构建的安装包和便携包。
 - `NestZip-版本-windows-x64-ucrt.msi` / `-ucrt-portable.zip`：MSYS2 UCRT64 GCC 构建的安装包和便携包。
 - `NestZip-版本-macos-arm64.dmg` 包含 Apple Silicon 应用。
@@ -199,7 +199,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 无需配置个人访问令牌，发布使用 GitHub 自动提供的 `GITHUB_TOKEN`；只有发布任务请求 `contents: write` 权限。工作流必须先提交并推送到 GitHub 才会触发。
 
-在 Windows 本地验证打包流程（先安装 .NET 8 SDK，MSVC 打包还需 Inno Setup 6.3 或更高版本，并完成 CMake 构建）：
+在 Windows 本地验证打包流程（先安装 .NET 8 SDK，MSVC 打包还需在 Visual Studio 开发人员 PowerShell 中使用 Inno Setup 6.3 或更高版本，并完成 CMake 构建）：
 
 ```powershell
 cmake -S . -B build -D7ZIPCONTEXT_VERSION=1.1.0

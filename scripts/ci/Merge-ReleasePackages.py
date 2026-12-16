@@ -29,7 +29,7 @@ def assemble(source, destination, version, commit, qt_version="6.12.1", reposito
         metadata_name = f"build-info-{toolchain}.json"
         names = {f"{prefix}-{toolchain}.msi", f"{prefix}-{toolchain}-portable.zip", metadata_name}
         if toolchain == "msvc":
-            names.add(f"NestZip-{version}-windows-x64-Setup.exe")
+            names.add("NestZip-windows-x64.exe")
         checksum_name = f"SHA256SUMS-{toolchain}.txt"
         expected_files.update(names | {checksum_name})
         lines = (source / checksum_name).read_text(encoding="utf-8-sig").splitlines()
