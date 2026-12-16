@@ -2,6 +2,17 @@
 
 NestZip（原 7-Zip Context）是面向 Windows 11 和 macOS 的压缩工作台。压缩引擎直接编译自 7-Zip 源码，不需要另行安装 7-Zip。
 
+## 快速安装
+
+[下载最新正式版](https://github.com/Nowaterisenough/NestZip/releases/latest)
+
+- **Windows x64** 下载以 `Setup.exe` 结尾的单个文件，双击后确认或更改安装目录，点“安装”即可打开 NestZip。默认安装到当前用户目录，支持静默更新。
+- **macOS Apple Silicon** 可下载 DMG 拖入“应用程序”，或在终端运行下方命令自动安装并打开。系统应用目录不可写时使用 `~/Applications`。重复执行会打开已安装的 NestZip。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Nowaterisenough/NestZip/main/install.sh | sh
+```
+
 ## macOS
 
 Apple Silicon 版本面向 macOS 14.4 及以上。打开 DMG，将 `NestZip.app` 拖到“应用程序”。可以拖入文件和文件夹，也可以在 Finder 选中文件后，从右键菜单的“服务”选择“NestZip 解压并整理”或“NestZip 添加到压缩包”。菜单栏提供快捷面板和退出入口。

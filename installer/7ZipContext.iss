@@ -16,7 +16,11 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 DefaultDirName={localappdata}\Programs\NestZip
-DefaultGroupName={#MyAppName}
+ShowLanguageDialog=no
+DisableWelcomePage=yes
+DisableDirPage=auto
+DisableReadyPage=yes
+DisableFinishedPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\build\installer
@@ -62,7 +66,7 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\7ZipContext\shell\compress
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\register.ps1"""; Flags: runhidden waituntilterminated; StatusMsg: "正在注册右键菜单扩展..."
-Filename: "{app}\7ZipContextApp.exe"; Parameters: "--tray"; Flags: nowait postinstall skipifsilent; Description: "启动 NestZip 托盘"
+Filename: "{app}\7ZipContextApp.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\unregister.ps1"""; Flags: runhidden waituntilterminated
