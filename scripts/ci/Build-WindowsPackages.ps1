@@ -94,12 +94,19 @@ try {
     }
     $runtime = Join-Path $work 'runtime-files.wxs'
     & (Join-Path $repository 'installer/collect-runtime.ps1') -StagingDir $stage -OutputFile $runtime
-    $msi = Join-Path $output "7ZipContext-$Version-windows-x64-$Toolchain.msi"
+    $msi = Join-Path $output "NestZip-$Version-windows-x64-$Toolchain.msi"
     & $DotnetExecutable tool run wix -- build (Join-Path $repository 'installer/7ZipContext.wxs') $runtime `
         -d "StagingDir=$stage" -d "InstallerDir=$(Join-Path $repository 'installer')" -d "ProductVersion=$Version" `
         -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -arch x64 `
         -intermediateFolder (Join-Path $work 'wixobj') -pdbtype none -o $msi
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi)) { throw 'MSI packaging failed.' }
+    if ($Toolchain -eq 'msvc') {
+        $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+        $iscc = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+        $setup = "NestZip-$Version-windows-x64-Setup"
+        & $iscc /Qp "/DStagingDir=$stage" "/O$output" "/F$setup" (Join-Path $repository 'installer/7ZipContext.iss')
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $output "$setup.exe"))) { throw 'User installer packaging failed.' }
+    }
 } finally { Pop-Location }
 
 # Compare every staged component against the MSI file table, including Qt plugins and runtime DLLs.
@@ -129,7 +136,7 @@ try {
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
 }
 
-$zip = Join-Path $output "7ZipContext-$Version-windows-x64-$Toolchain-portable.zip"
+$zip = Join-Path $output "NestZip-$Version-windows-x64-$Toolchain-portable.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $smokeDirectory = Join-Path $work 'portable-check'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $smokeDirectory)

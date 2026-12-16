@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
     for (const auto& frame : frames) data.append(frame);
     QSaveFile file(output.filePath("icon.ico"));
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) return 5;
-    const QList<QPair<QString, int>> logos{{"icon.png", 256}, {"StoreLogo.png", 50},
+    const QList<QPair<QString, int>> logos{{"icon.png", 1024}, {"StoreLogo.png", 50},
         {"Square44x44Logo.png", 44}, {"Square150x150Logo.png", 150}};
     for (const auto& logo : logos) {
         if (!icon.pixmap(QSize(logo.second, logo.second), 1.0).save(output.filePath(logo.first), "PNG")) return 6;

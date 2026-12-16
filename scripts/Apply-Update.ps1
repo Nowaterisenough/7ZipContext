@@ -61,7 +61,7 @@ function Remove-Stage {
 }
 try {
     if ($Sha256 -notmatch '^[a-fA-F0-9]{64}$' -or $Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid update identity.' }
-    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'Target is not a 7-Zip Context installation.' }
+    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'Target is not a NestZip installation.' }
     Check-Links $target; Check-Links $packagePath
     if ((Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash -ne $Sha256) { throw 'Update checksum mismatch.' }
     if ($ParentPid -gt 0) {

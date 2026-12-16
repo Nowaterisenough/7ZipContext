@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
-  <key>CFBundleName</key><string>7-Zip Context</string>
+  <key>CFBundleName</key><string>NestZip</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key><string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
   <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
@@ -23,15 +23,15 @@
   <key>NSServices</key>
   <array>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>7-Zip Context 解压并整理</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>NestZip 解压并整理</string></dict>
       <key>NSMessage</key><string>extractFiles</string>
-      <key>NSPortName</key><string>7-Zip Context</string>
+      <key>NSPortName</key><string>NestZip</string>
       <key>NSSendTypes</key><array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
     </dict>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>7-Zip Context 添加到压缩包</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>NestZip 添加到压缩包</string></dict>
       <key>NSMessage</key><string>compressFiles</string>
-      <key>NSPortName</key><string>7-Zip Context</string>
+      <key>NSPortName</key><string>NestZip</string>
       <key>NSSendTypes</key><array><string>public.file-url</string><string>NSFilenamesPboardType</string></array>
     </dict>
   </array>

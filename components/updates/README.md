@@ -1,4 +1,4 @@
-# 7-Zip Context 更新组件
+# NestZip 更新组件
 
 这里保存 [JX3DPS](https://github.com/Nowaterisenough/JX3DPS) 的 Qt 更新组件快照，许可见 [JX3DPS-MIT.txt](../../licenses/JX3DPS-MIT.txt)。构建时无需联网获取 JX3DPS，也无需相邻的工作区。共享代码和项目适配分开维护。
 

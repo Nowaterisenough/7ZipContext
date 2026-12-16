@@ -17,6 +17,7 @@
 #include <QTemporaryFile>
 #include <QUuid>
 #include <QVersionNumber>
+#include <algorithm>
 #ifdef Q_OS_WIN
 #include <Windows.h>
 #include <msi.h>
@@ -37,6 +38,19 @@ bool Trusted(const QUrl& url) {
     return url.scheme() == "https" && url.userInfo().isEmpty() && url.port(443) == 443 &&
         QStringList{"github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}.contains(url.host());
 }
+const QString legacyRepository = QStringLiteral("Nowaterisenough/7ZipContext");
+const QString nestZipRepository = QStringLiteral("Nowaterisenough/NestZip");
+
+bool OfficialRepository(const QString& repository) {
+    return repository == legacyRepository || repository == nestZipRepository;
+}
+
+QString ApiRoot(const QString& repository) {
+    // The GitHub repository ID survives a rename. Forks use their own configured repository.
+    if (OfficialRepository(repository)) return QStringLiteral("https://api.github.com/repositories/1112014166");
+    return "https://api.github.com/repos/" + repository;
+}
+
 bool Asset(const QUrl& url, const QString& repository, const QString& version, const QString& filename) {
     return Trusted(url) && url.host() == "github.com" && url.query().isEmpty() && url.fragment().isEmpty() &&
         url.path() == '/' + repository + "/releases/download/v" + version + '/' + filename;
@@ -44,7 +58,7 @@ bool Asset(const QUrl& url, const QString& repository, const QString& version, c
 QUrl AssetApi(const QString& repository, const QJsonObject& asset) {
     const auto id = asset.value("id").toInteger();
     if (id <= 0) return {};
-    return QUrl("https://api.github.com/repos/" + repository + "/releases/assets/" + QString::number(id));
+    return QUrl(ApiRoot(repository) + "/releases/assets/" + QString::number(id));
 }
 QUrl FreshAssetUrl(QUrl url) {
     // Get a fresh signed redirect even if an intermediary cached an expired one.
@@ -195,14 +209,39 @@ bool UpdateManager::parseRelease(const QByteArray& data, const QString& reposito
     const auto tag = object.value("tag_name").toString();
     if (!tag.startsWith('v') || !Version(tag.mid(1)) || object.value("draft").toBool() || object.value("prerelease").toBool()) { error = QStringLiteral("更新服务未返回有效的正式版本"); return false; }
     release.version = tag.mid(1); release.notes = object.value("body").toString().left(8000);
-    release.page = QUrl("https://github.com/" + repository + "/releases/tag/" + tag);
-    release.filename = "7ZipContext-" + release.version + "-windows-x64-" + variant + (mode == "msi" ? ".msi" : "-portable.zip");
-    if (variant == "macos") release.filename = "7ZipContext-" + release.version + "-macos-arm64.dmg";
+    QString source = repository;
+    if (OfficialRepository(repository)) {
+        const auto page = object.value("html_url").toString();
+        for (const auto& name : {legacyRepository, nestZipRepository}) {
+            if (page == "https://github.com/" + name + "/releases/tag/" + tag) source = name;
+        }
+    }
+    release.page = QUrl("https://github.com/" + source + "/releases/tag/" + tag);
+    const QString suffix = variant == "macos" ? QStringLiteral("-macos-arm64.dmg") :
+        "-windows-x64-" + variant + (mode == "msi" ? ".msi" : "-portable.zip");
+    release.filename = "NestZip-" + release.version + suffix;
+    const auto assets = object.value("assets").toArray();
+    // Prefer the new name even if its URL is malformed. Never bypass a failed check via an alias.
+    if (std::none_of(assets.cbegin(), assets.cend(), [&](const QJsonValue& asset) {
+            return asset.toObject().value("name").toString() == release.filename;
+        })) release.filename = "7ZipContext-" + release.version + suffix;
     int packages = 0, checksums = 0;
-    for (const auto& value : object.value("assets").toArray()) {
-        const auto asset = value.toObject(); const auto name = asset.value("name").toString(); const QUrl url(asset.value("browser_download_url").toString());
-        if (name == release.filename) { ++packages; if (Asset(url, repository, release.version, name)) { release.package = url; release.size = asset.value("size").toInteger(); release.packageApi = AssetApi(repository, asset); } }
-        if (name == "SHA256SUMS.txt") { ++checksums; if (Asset(url, repository, release.version, name)) { release.checksums = url; release.checksumsApi = AssetApi(repository, asset); } }
+    for (const auto& value : assets) {
+        const auto asset = value.toObject();
+        const auto name = asset.value("name").toString();
+        const QUrl url(asset.value("browser_download_url").toString());
+        if (name == release.filename) {
+            ++packages;
+            if (!Asset(url, source, release.version, name)) continue;
+            release.package = url;
+            release.size = asset.value("size").toInteger();
+            release.packageApi = AssetApi(source, asset);
+        } else if (name == "SHA256SUMS.txt") {
+            ++checksums;
+            if (!Asset(url, source, release.version, name)) continue;
+            release.checksums = url;
+            release.checksumsApi = AssetApi(source, asset);
+        }
     }
     if (packages > 1 || checksums > 1) { error = QStringLiteral("更新附件重复，已停止更新"); return false; }
     return true;
@@ -234,7 +273,7 @@ void UpdateManager::fail(const QString& message) {
 }
 void UpdateManager::fetch(const QUrl& url, qint64 limit, std::function<void(const QByteArray&)> finished, const QUrl& fallback) {
     if (!Trusted(url)) { fail(QStringLiteral("更新地址无效")); return; }
-    QNetworkRequest request(url); request.setRawHeader("User-Agent", "7ZipContext/" + currentVersion_.toLatin1());
+    QNetworkRequest request(url); request.setRawHeader("User-Agent", "NestZip/" + currentVersion_.toLatin1());
     request.setRawHeader("Accept", state_ == State::Checking ? "application/vnd.github+json" : "application/octet-stream"); request.setTransferTimeout(30000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
     auto* reply = network_->get(request); reply_ = reply; configureReply(reply);
@@ -278,7 +317,7 @@ void UpdateManager::checkRelease(bool automatic) {
     const auto cutoff = updates::GitHubFeed::cutoff(channel(), QDateTime::currentDateTimeUtc());
     const QString path = cutoff.isValid() ? "/releases?per_page=100" : "/releases/latest";
     // Keep the app's redirect policy, cancellation and strict three-part MSI version bounds.
-    fetch(QUrl("https://api.github.com/repos/" + repository_ + path), cutoff.isValid() ? 16 * 1024 * 1024 : 2 * 1024 * 1024,
+    fetch(QUrl(ApiRoot(repository_) + path), cutoff.isValid() ? 16 * 1024 * 1024 : 2 * 1024 * 1024,
           [this, automatic, cutoff](const QByteArray& data) {
         QByteArray selected = data;
         if (cutoff.isValid()) {
@@ -374,7 +413,7 @@ void UpdateManager::startPackageDownload(bool useApi) {
     if (!file_->open(QIODevice::WriteOnly)) { fail(QStringLiteral("无法保存更新包")); return; }
     hash_ = std::make_unique<QCryptographicHash>(QCryptographicHash::Sha256);
     QNetworkRequest request(useApi ? FreshAssetUrl(release_.packageApi) : release_.package); request.setTransferTimeout(60000);
-    request.setRawHeader("User-Agent", "7ZipContext/" + currentVersion_.toLatin1());
+    request.setRawHeader("User-Agent", "NestZip/" + currentVersion_.toLatin1());
     request.setRawHeader("Accept", "application/octet-stream");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
     auto* reply = network_->get(request); reply_ = reply; configureReply(reply);

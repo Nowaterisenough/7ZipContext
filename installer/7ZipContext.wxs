@@ -6,7 +6,7 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
-  <Package Name="7-Zip Context Menu"
+  <Package Name="NestZip"
            Manufacturer="7ZipContext"
            Version="$(var.ProductVersion)"
            UpgradeCode="A1B2C3D4-0000-4B3A-9E1F-000000000001"
@@ -15,7 +15,7 @@
            Codepage="936"
            Compressed="yes">
 
-    <SummaryInformation Description="7-Zip Context Menu Extension for Windows 11" />
+    <SummaryInformation Description="NestZip for Windows 11" />
     <Icon Id="ApplicationIcon.ico" SourceFile="$(var.StagingDir)\Assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="ApplicationIcon.ico" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
@@ -48,7 +48,7 @@
       <!-- Desktop app and resident tray host -->
       <Component Id="DesktopApp" Guid="A1B2C3D4-3333-4B3A-9E1F-000000000004" Bitness="always64">
         <File Id="DesktopEXE" Source="$(var.StagingDir)\7ZipContextApp.exe" KeyPath="yes">
-          <Shortcut Id="DesktopStartMenu" Directory="ProgramMenuFolder" Name="7-Zip Context"
+          <Shortcut Id="DesktopStartMenu" Directory="ProgramMenuFolder" Name="NestZip"
                     WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="ApplicationIcon.ico" IconIndex="0" />
         </File>
       </Component>
@@ -65,7 +65,8 @@
 
       <Component Id="ClassicContextMenu" Guid="A1B2C3D4-7777-4B3A-9E1F-000000000008" Bitness="always64">
         <RegistryKey Root="HKLM" Key="Software\Classes\*\shell\7ZipContext" ForceDeleteOnUninstall="yes">
-          <RegistryValue Name="MUIVerb" Value="7-Zip Context" Type="string" KeyPath="yes" />
+          <RegistryValue Name="MUIVerb" Value="NestZip" Type="string" KeyPath="yes" />
+          <RegistryValue Name="Icon" Value="[INSTALLFOLDER]7ZipContextApp.exe,0" Type="string" />
           <RegistryValue Name="SubCommands" Value="" Type="string" />
           <RegistryKey Key="shell\extract">
             <RegistryValue Value="解压并整理…" Type="string" />
@@ -77,7 +78,8 @@
           </RegistryKey>
         </RegistryKey>
         <RegistryKey Root="HKLM" Key="Software\Classes\Directory\shell\7ZipContext" ForceDeleteOnUninstall="yes">
-          <RegistryValue Name="MUIVerb" Value="7-Zip Context" Type="string" />
+          <RegistryValue Name="MUIVerb" Value="NestZip" Type="string" />
+          <RegistryValue Name="Icon" Value="[INSTALLFOLDER]7ZipContextApp.exe,0" Type="string" />
           <RegistryValue Name="SubCommands" Value="" Type="string" />
           <RegistryKey Key="shell\extract">
             <RegistryValue Value="解压并整理…" Type="string" />
@@ -142,7 +144,7 @@
     </InstallExecuteSequence>
 
     <!-- Feature -->
-    <Feature Id="ProductFeature" Title="7-Zip Context Menu" Level="1">
+    <Feature Id="ProductFeature" Title="NestZip" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
       <ComponentGroupRef Id="AssetsComponents" />
       <ComponentGroupRef Id="DesktopRuntime" />

@@ -185,7 +185,7 @@ jobs:
       - name: Install and uninstall the MSI on the isolated runner
         env:
           TOOLCHAIN: ${{ matrix.toolchain }}
-        run: ./tests/InstallerTests.ps1 -Package "build/release-packages/7ZipContext-$env:RELEASE_VERSION-windows-x64-$env:TOOLCHAIN.msi" -AllowMachineInstall
+        run: ./tests/InstallerTests.ps1 -Package "build/release-packages/NestZip-$env:RELEASE_VERSION-windows-x64-$env:TOOLCHAIN.msi" -AllowMachineInstall
 
       - name: Upload release packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -241,7 +241,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
           RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
-        run: python3 scripts/ci/Merge-ReleasePackages.py packages release --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --qt-version "$QT_VERSION"
+        run: python3 scripts/ci/Merge-ReleasePackages.py packages release --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --qt-version "$QT_VERSION" --repository "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-x64-release
@@ -290,10 +290,15 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/published.txt"
           python3 tools/release/build_notes.py --tag "$RELEASE_TAG" --published "$RUNNER_TEMP/published.txt" --out release
-          dmg="7ZipContext-$RELEASE_VERSION-macos-arm64.dmg"
+          dmg="NestZip-$RELEASE_VERSION-macos-arm64.dmg"
           (cd mac-release && sha256sum "$dmg" | diff - SHA256SUMS-macos.txt)
           cp "mac-release/$dmg" release/
           (cd release && sha256sum "$dmg" changelog.json >> SHA256SUMS.txt)
+          if [[ "$GITHUB_REPOSITORY" == Nowaterisenough/7ZipContext ]]; then
+            legacy="7ZipContext-$RELEASE_VERSION-macos-arm64.dmg"
+            cp "release/$dmg" "release/$legacy"
+            (cd release && sha256sum "$legacy" >> SHA256SUMS.txt)
+          fi
 
       - name: Verify artifact checksums
         working-directory: release
@@ -327,11 +332,12 @@ jobs:
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ needs.version.outputs.commit }}
-          name: 7-Zip Context v${{ needs.version.outputs.version }}
+          name: NestZip v${{ needs.version.outputs.version }}
           body_path: release/release-notes.md
           fail_on_unmatched_files: true
           make_latest: true
           files: |
+            release/*.exe
             release/*.msi
             release/*.zip
             release/*.dmg

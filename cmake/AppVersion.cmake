@@ -1,5 +1,5 @@
 set(7ZIPCONTEXT_VERSION "" CACHE STRING "Release version (MAJOR.MINOR.PATCH)")
-set(7ZIPCONTEXT_UPDATE_REPOSITORY "Nowaterisenough/7ZipContext" CACHE STRING "GitHub update repository")
+set(7ZIPCONTEXT_UPDATE_REPOSITORY "Nowaterisenough/NestZip" CACHE STRING "GitHub update repository")
 if(APPLE)
     set(APP_TOOLCHAIN "macos")
 elseif(MSVC)

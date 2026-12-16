@@ -135,11 +135,11 @@ IFACEMETHODIMP_(ULONG) CExplorerCommand::Release()
 
 IFACEMETHODIMP CExplorerCommand::GetTitle(IShellItemArray* psiItemArray, LPWSTR* ppszName)
 {
-    const wchar_t* title = L"7-Zip";
+    const wchar_t* title = L"NestZip";
     const auto& strings = GetLocalizedStrings();
 
     switch (m_type) {
-        case CommandType::Root:       title = L"7-Zip"; break;
+        case CommandType::Root:       break;
         case CommandType::ExtractHere:title = strings.extractHere; break;
         case CommandType::ExtractTo:  title = strings.extractTo; break;
         case CommandType::AddTo7z:    title = strings.addTo7z; break;
@@ -149,10 +149,16 @@ IFACEMETHODIMP CExplorerCommand::GetTitle(IShellItemArray* psiItemArray, LPWSTR*
     return SHStrDupW(title, ppszName);
 }
 
+static std::filesystem::path DesktopExecutable()
+{
+    wchar_t module[32768]{};
+    GetModuleFileNameW(g_hInst, module, ARRAYSIZE(module));
+    return std::filesystem::path(module).parent_path() / L"7ZipContextApp.exe";
+}
+
 IFACEMETHODIMP CExplorerCommand::GetIcon(IShellItemArray* psiItemArray, LPWSTR* ppszIcon)
 {
-    // Use a generic archive icon from shell32.dll
-    return SHStrDupW(L"shell32.dll,-171", ppszIcon);
+    return SHStrDupW((DesktopExecutable().wstring() + L",0").c_str(), ppszIcon);
 }
 
 IFACEMETHODIMP CExplorerCommand::GetToolTip(IShellItemArray* psiItemArray, LPWSTR* ppszInfotip)
@@ -215,9 +221,7 @@ static std::wstring QuoteArgument(const std::wstring& argument) {
 IFACEMETHODIMP CExplorerCommand::Invoke(IShellItemArray* items, IBindCtx*) {
     GetSelectedItems(items);
     if (m_selectedPaths.empty()) return E_INVALIDARG;
-    wchar_t module[32768]{};
-    GetModuleFileNameW(g_hInst, module, ARRAYSIZE(module));
-    auto executable = std::filesystem::path(module).parent_path() / L"7ZipContextApp.exe";
+    auto executable = DesktopExecutable();
     std::wstring arguments;
     switch (m_type) {
         case CommandType::AddTo7z: arguments = L"--compress"; break;

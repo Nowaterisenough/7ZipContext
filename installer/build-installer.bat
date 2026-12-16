@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal
 
 echo ========================================
-echo 7-Zip Context Menu - Build Installer
+echo NestZip - Build Installer
 echo ========================================
 echo.
 
@@ -59,6 +59,6 @@ echo ========================================
 echo Installer created successfully!
 echo ========================================
 echo.
-echo Output: build\installer\7ZipContext-Setup-1.0.0.exe
+echo Output: build\installer\NestZip-*-Setup.exe
 echo.
 pause

@@ -15,9 +15,9 @@
 namespace {
 const QString Repository = "example/archive";
 #ifdef Q_OS_MACOS
-const QString Filename = "7ZipContext-1.2.0-macos-arm64.dmg";
+const QString Filename = "NestZip-1.2.0-macos-arm64.dmg";
 #else
-const QString Filename = "7ZipContext-1.2.0-windows-x64-" + QString::fromLatin1(appbuild::Toolchain) + "-portable.zip";
+const QString Filename = "NestZip-1.2.0-windows-x64-" + QString::fromLatin1(appbuild::Toolchain) + "-portable.zip";
 #endif
 QByteArray Release(qint64 size = 7) {
     const QString base = "https://github.com/" + Repository + "/releases/download/v1.2.0/";
@@ -195,6 +195,39 @@ private slots:
         object = QJsonDocument::fromJson(Release()).object(); object["prerelease"] = true;
         QVERIFY(!UpdateManager::parseRelease(QJsonDocument(object).toJson(), Repository, "portable", release, error));
     }
+    void followsRenamedProjectAndPrefersNewPackages() {
+        const QString legacy = "Nowaterisenough/7ZipContext";
+        const QString current = "Nowaterisenough/NestZip";
+        const auto oldName = QString(Filename).replace("NestZip-", "7ZipContext-");
+        for (const auto& repo : {legacy, current}) {
+            QTemporaryDir temp;
+            Network network;
+            auto release = QJsonDocument::fromJson(Release().replace(Repository.toUtf8(), repo.toUtf8())).object();
+            release["html_url"] = "https://github.com/" + repo + "/releases/tag/v1.2.0";
+            auto assets = release["assets"].toArray();
+            auto alias = assets.first().toObject();
+            alias["name"] = oldName;
+            alias["browser_download_url"] = alias["browser_download_url"].toString().replace(Filename, oldName);
+            assets.prepend(alias);
+            release["assets"] = assets;
+            const auto sums = QCryptographicHash::hash("package", QCryptographicHash::Sha256).toHex() + "  " + Filename.toUtf8();
+            network.responses = {{QJsonDocument(release).toJson()}, {sums}, {"package"}};
+            UpdateManager manager(nullptr, &network, "1.1.0", repo == current ? legacy : current, temp.path(), temp.path(), "portable");
+            manager.check();
+            QTRY_COMPARE(manager.state(), UpdateManager::State::Available);
+            QCOMPARE(network.requests.first().path(), "/repositories/1112014166/releases/latest");
+            QCOMPARE(manager.release().filename, Filename);
+            manager.download();
+            QTRY_COMPARE(manager.state(), UpdateManager::State::Ready);
+            assets.removeAt(1);
+            release["assets"] = assets;
+            QString error;
+            UpdateRelease previous;
+            QVERIFY(UpdateManager::parseRelease(QJsonDocument(release).toJson(), current, "portable", previous, error));
+            QCOMPARE(previous.filename, oldName);
+            QVERIFY(!previous.package.isEmpty());
+        }
+    }
     void validatesChecksumEntries() {
         QByteArray checksum; const QByteArray hash(64, 'a');
         QVERIFY(UpdateManager::parseChecksum(hash + "  " + Filename.toUtf8() + "\r\n", Filename, checksum));
@@ -216,7 +249,7 @@ private slots:
         QJsonArray assets;
         for (const auto& variant : {QString{}, QString("-msvc"), QString("-ucrt")}) {
             for (const auto& suffix : {".msi", "-portable.zip"}) {
-                const auto name = "7ZipContext-1.2.0-windows-x64" + variant + suffix;
+                const auto name = "NestZip-1.2.0-windows-x64" + variant + suffix;
                 assets.append(QJsonObject{{"name", name}, {"size", 7}, {"browser_download_url", base + name}});
             }
         }
@@ -224,7 +257,7 @@ private slots:
         object["assets"] = assets;
         UpdateRelease release; QString error;
         QVERIFY(UpdateManager::parseRelease(QJsonDocument(object).toJson(), Repository, mode, release, error, toolchain));
-        const auto expected = "7ZipContext-1.2.0-windows-x64-" + toolchain + (mode == "msi" ? ".msi" : "-portable.zip");
+        const auto expected = "NestZip-1.2.0-windows-x64-" + toolchain + (mode == "msi" ? ".msi" : "-portable.zip");
         QCOMPARE(release.filename, expected); QCOMPARE(release.package, QUrl(base + expected));
         QJsonArray missing;
         for (const auto& asset : assets) if (asset.toObject()["name"].toString() != expected) missing.append(asset);

@@ -8,7 +8,7 @@ qt_add_executable(7ZipContextApp MACOSX_BUNDLE src/DesktopApp.cpp src/macos/Find
 embed_update_notes(7ZipContextApp)
 target_link_libraries(7ZipContextApp PRIVATE ArchiveUi SevenZipEngine "-framework AppKit")
 set_target_properties(7ZipContextApp PROPERTIES
-    OUTPUT_NAME "7-Zip Context"
+    OUTPUT_NAME "NestZip"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/src/macos/Info.plist.in"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.nowaterisenough.7zipcontext"
     MACOSX_BUNDLE_BUNDLE_VERSION "${APP_VERSION}"

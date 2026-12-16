@@ -18,7 +18,9 @@ class ReleasePackagesTests(unittest.TestCase):
         self.source.mkdir()
         self.version = "1.2.3"
         self.commit = "a" * 40
-        self.prefix = f"7ZipContext-{self.version}-windows-x64"
+        self.prefix = f"NestZip-{self.version}-windows-x64"
+        self.setup = f"NestZip-{self.version}-windows-x64-Setup.exe"
+        (self.source / self.setup).write_bytes(b"msvc-setup")
         for toolchain in ("msvc", "ucrt"):
             for suffix in (".msi", "-portable.zip"):
                 (self.source / f"{self.prefix}-{toolchain}{suffix}").write_bytes(toolchain.encode() + suffix.encode())
@@ -32,21 +34,31 @@ class ReleasePackagesTests(unittest.TestCase):
 
     def checksums(self, toolchain):
         names = [f"{self.prefix}-{toolchain}.msi", f"{self.prefix}-{toolchain}-portable.zip", f"build-info-{toolchain}.json"]
+        if toolchain == "msvc":
+            names.append(self.setup)
         (self.source / f"SHA256SUMS-{toolchain}.txt").write_text("\n".join(
             f"{packages.digest(self.source / name)}  {name}" for name in names) + "\n")
 
     def assemble(self):
         packages.assemble(self.source, self.output, self.version, self.commit)
 
-    def test_both_variants_and_legacy_aliases_are_verified(self):
-        self.assemble()
+    def test_transition_release_preserves_every_legacy_download(self):
+        packages.assemble(self.source, self.output, self.version, self.commit, repository="Nowaterisenough/7ZipContext")
+        legacy = f"7ZipContext-{self.version}-windows-x64"
+        sums = (self.output / "SHA256SUMS.txt").read_text().splitlines()
         for suffix in (".msi", "-portable.zip"):
-            self.assertEqual((self.output / f"{self.prefix}{suffix}").read_bytes(),
-                             (self.output / f"{self.prefix}-msvc{suffix}").read_bytes())
-            self.assertNotEqual((self.output / f"{self.prefix}-ucrt{suffix}").read_bytes(),
-                                (self.output / f"{self.prefix}{suffix}").read_bytes())
+            for variant, source in (("", "msvc"), ("-msvc", "msvc"), ("-ucrt", "ucrt")):
+                name = f"{legacy}{variant}{suffix}"
+                original = self.output / f"{self.prefix}-{source}{suffix}"
+                self.assertEqual((self.output / name).read_bytes(), original.read_bytes())
+                self.assertIn(f"{packages.digest(original)}  {name}", sums)
+
+    def test_renamed_release_only_ships_nestzip_packages(self):
+        self.assemble()
+        self.assertFalse(list(self.output.glob("7ZipContext-*")))
         checksums = (self.output / "SHA256SUMS.txt").read_text().splitlines()
-        self.assertEqual(len(checksums), 9)
+        self.assertEqual(len(checksums), 8)
+        self.assertEqual((self.output / self.setup).read_bytes(), b"msvc-setup")
         for line in checksums:
             checksum, name = line.split("  ", 1)
             self.assertEqual(checksum, packages.digest(self.output / name))

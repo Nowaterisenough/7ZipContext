@@ -50,7 +50,7 @@ try {
         $key = 'HKLM:\SOFTWARE\Classes\'+$type+'\shell\7ZipContext\shell\extract\command'
         if ((Get-Item -LiteralPath $key).GetValue('') -ne ('"'+$executable+'" --extract "%1"')) { throw 'Classic context-menu command is missing or incorrect.' }
     }
-    $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) '7-Zip Context.lnk'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'NestZip.lnk'
     if (-not (Test-Path -LiteralPath $shortcut)) { throw 'Start-menu shortcut was not installed.' }
     if ([InstallerIconProbe]::ExtractIconEx($executable,-1,[IntPtr]::Zero,[IntPtr]::Zero,0) -ne 1) { throw 'Installed executable has no application icon.' }
     $shortcutShell = New-Object -ComObject WScript.Shell

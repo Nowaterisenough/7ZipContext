@@ -41,7 +41,7 @@ public:
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("7ZipContext"));
+    app.setApplicationName(QStringLiteral("NestZip"));
     app.setApplicationVersion(QString::fromLatin1(appbuild::Version));
     app.setOrganizationName(QStringLiteral("7ZipContext"));
     app.setQuitOnLastWindowClosed(false);
@@ -143,12 +143,12 @@ int main(int argc, char** argv) {
         existing.waitForBytesWritten(3000);
         return 0;
     }
-    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/7ZipContext/7ZipContext";
     QDir().mkpath(runtime);
     QLockFile lock(runtime + "/desktop.lock");
     lock.setStaleLockTime(0);
     if (!lock.tryLock(2000)) {
-        QMessageBox::information(nullptr, QStringLiteral("7-Zip Context"), QStringLiteral("程序正在启动或暂时无响应，请稍后再试。"));
+        QMessageBox::information(nullptr, QStringLiteral("NestZip"), QStringLiteral("程序正在启动或暂时无响应，请稍后再试。"));
         return 1;
     }
     QLocalServer::removeServer(serverName);
@@ -158,8 +158,12 @@ int main(int argc, char** argv) {
 
     ArchiveController controller;
     ArchiveWindow mainWindow(controller), popup(controller, true);
+#ifdef Q_OS_MACOS
+    QSystemTrayIcon tray(ArchiveIcon(true));
+#else
     QSystemTrayIcon tray(app.windowIcon());
-    tray.setToolTip(QStringLiteral("7-Zip Context · 单击显示或收起"));
+#endif
+    tray.setToolTip(QStringLiteral("NestZip · 单击显示或收起"));
     QMenu menu;
     auto* show = menu.addAction(QStringLiteral("打开主窗口"));
 #ifdef Q_OS_MACOS

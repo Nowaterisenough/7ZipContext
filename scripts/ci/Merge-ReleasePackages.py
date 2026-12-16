@@ -12,7 +12,7 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def assemble(source, destination, version, commit, qt_version="6.12.1"):
+def assemble(source, destination, version, commit, qt_version="6.12.1", repository=""):
     source, destination = Path(source), Path(destination)
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
         raise ValueError("Invalid release version")
@@ -22,12 +22,14 @@ def assemble(source, destination, version, commit, qt_version="6.12.1"):
         raise ValueError("Expected a Qt 6.12 version")
     if destination.exists() and any(destination.iterdir()):
         raise ValueError("Release output must be empty")
-    prefix = f"7ZipContext-{version}-windows-x64"
+    prefix = f"NestZip-{version}-windows-x64"
     variants, verified = {}, []
     expected_files = set()
     for toolchain in ("msvc", "ucrt"):
         metadata_name = f"build-info-{toolchain}.json"
         names = {f"{prefix}-{toolchain}.msi", f"{prefix}-{toolchain}-portable.zip", metadata_name}
+        if toolchain == "msvc":
+            names.add(f"NestZip-{version}-windows-x64-Setup.exe")
         checksum_name = f"SHA256SUMS-{toolchain}.txt"
         expected_files.update(names | {checksum_name})
         lines = (source / checksum_name).read_text(encoding="utf-8-sig").splitlines()
@@ -58,9 +60,13 @@ def assemble(source, destination, version, commit, qt_version="6.12.1"):
     destination.mkdir(parents=True, exist_ok=True)
     for name in sorted(verified):
         shutil.copyfile(source / name, destination / name)
-    # Older installed versions request the original filenames. Keep them on MSVC.
-    for suffix in (".msi", "-portable.zip"):
-        shutil.copyfile(destination / f"{prefix}-msvc{suffix}", destination / f"{prefix}{suffix}")
+    # Only the old repository URL is accepted by pre-migration clients.
+    if repository == "Nowaterisenough/7ZipContext":
+        legacy = f"7ZipContext-{version}-windows-x64"
+        for suffix in (".msi", "-portable.zip"):
+            for variant in ("msvc", "ucrt"):
+                shutil.copyfile(destination / f"{prefix}-{variant}{suffix}", destination / f"{legacy}-{variant}{suffix}")
+            shutil.copyfile(destination / f"{prefix}-msvc{suffix}", destination / f"{legacy}{suffix}")
     (destination / "build-info.json").write_text(json.dumps({
         "version": version, "commit": commit, "qtVersion": qt_version, "variants": variants,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -75,5 +81,6 @@ if __name__ == "__main__":
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--qt-version", default="6.12.1")
+    parser.add_argument("--repository", default="")
     args = parser.parse_args()
-    assemble(args.source, args.destination, args.version, args.commit, args.qt_version)
+    assemble(args.source, args.destination, args.version, args.commit, args.qt_version, args.repository)

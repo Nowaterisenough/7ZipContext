@@ -18,6 +18,7 @@
 #include <QListWidget>
 #include <QMimeData>
 #include <QMessageBox>
+#include <QPainterPath>
 #include <QProgressBar>
 #include <QScreen>
 #include <QScopedValueRollback>
@@ -345,17 +346,45 @@ void ApplyArchiveTheme(QApplication& app) {
     app.setPalette(palette);
     app.setStyleSheet(app.styleSheet() + theme::WorkbenchStyleSheet(MagpieAccent()) + ShellStyle() + desktop::type::StyleSheet());
 }
-QIcon ArchiveIcon() {
+QIcon ArchiveIcon(bool menuBar) {
     QIcon icon;
-    for (const int size : {16, 20, 24, 32, 40, 44, 48, 50, 64, 128, 150, 256}) {
+    for (const int size : {16, 20, 24, 32, 40, 44, 48, 50, 64, 128, 150, 256, 1024}) {
+        if (menuBar && size > 64) break;
         QPixmap image(size, size); image.fill(Qt::transparent);
         QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 64.0, size / 64.0);
-        painter.setPen(Qt::NoPen); painter.setBrush(QColor(theme::Text)); painter.drawRoundedRect(QRectF(5, 5, 54, 54), 10, 10);
-        QFont font(desktop::type::Families().first()); font.setPixelSize(42); font.setBold(true); painter.setFont(font);
-        painter.setPen(QColor(theme::Canvas)); painter.drawText(QRectF(0, 0, 64, 64), Qt::AlignCenter, QStringLiteral("7"));
+        if (menuBar) {
+            painter.translate(32, 32);
+            painter.scale(1.32, 1.32);
+            painter.translate(-32, -32);
+        } else {
+            painter.setPen(QPen(QColor("#454851"), 3));
+            painter.setBrush(QColor("#f5f5f7"));
+            painter.drawRoundedRect(QRectF(1.5, 1.5, 61, 61), 14.5, 14.5);
+        }
+        const QColor ink(menuBar ? "#000000" : "#303238");
+        painter.setPen(QPen(ink, 4.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        QPainterPath box;
+        box.moveTo(13, 24);
+        box.lineTo(19, 15); box.quadTo(20, 13, 23, 13);
+        box.lineTo(41, 13); box.quadTo(44, 13, 45, 15);
+        box.lineTo(51, 24); box.lineTo(51, 46);
+        box.quadTo(51, 51, 46, 51); box.lineTo(18, 51);
+        box.quadTo(13, 51, 13, 46); box.closeSubpath();
+        painter.drawPath(box);
+        painter.drawLine(13, 24, 51, 24);
+        painter.drawLine(32, 13, 32, 24);
+        if (size <= 20 && !menuBar) {
+            painter.drawLine(32, 24, 32, 32);
+        } else {
+            painter.fillRect(27, 25, 5, 5, ink);
+            painter.fillRect(32, 30, 5, 5, ink);
+        }
+        painter.drawRoundedRect(QRectF(27.5, 35, 9, 9), 3, 3);
         painter.end(); icon.addPixmap(image);
     }
+    icon.setIsMask(menuBar);
     return icon;
 }
 
@@ -370,7 +399,7 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
              .replace(theme::Divider, "#323338").replace(theme::Muted, "#9c9ca6");
         setStyleSheet(sheet);
     }
-    setWindowTitle(compact ? QStringLiteral("7-Zip Context · 托盘") : QStringLiteral("7-Zip Context"));
+    setWindowTitle(compact ? QStringLiteral("NestZip · 托盘") : QStringLiteral("NestZip"));
     setWindowIcon(ArchiveIcon()); setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
     if (compact_) setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
@@ -381,7 +410,7 @@ ArchiveWindow::ArchiveWindow(ArchiveController& controller, bool compact) : cont
         auto* brandGroup = new QWidget;
         auto* brandLayout = new QHBoxLayout(brandGroup); brandLayout->setContentsMargins(0, 0, 0, 0); brandLayout->setSpacing(9);
         auto* icon = new QLabel; icon->setPixmap(windowIcon().pixmap(20, 20)); brandLayout->addWidget(icon);
-        auto* brand = Label(QStringLiteral("7-Zip Context"), false, true); brand->setProperty("brand", true);
+        auto* brand = Label(QStringLiteral("NestZip"), false, true); brand->setProperty("brand", true);
         brandLayout->addWidget(brand); header->addWidget(brandGroup); header->addStretch();
         auto* expand = new QToolButton; expand->setObjectName(QStringLiteral("expandWindow"));
         expand->setProperty("shellTool", true);
@@ -924,7 +953,7 @@ QWidget* ArchiveWindow::makeSettingsPage(bool about) {
     QVBoxLayout* layout; auto* page = Page(layout, about ? "aboutPage" : "settingsPage");
     auto* card = Card();
     if (about) {
-        Row(card, QStringLiteral("7-Zip Context"), {}, Label('v' + controller_.updates().currentVersion(), true));
+        Row(card, QStringLiteral("NestZip"), {}, Label('v' + controller_.updates().currentVersion(), true));
         Row(card, QStringLiteral("压缩引擎"), {}, Label(QStringLiteral("7-Zip"), true));
         Row(card, QStringLiteral("压缩格式"), {}, Label(QStringLiteral("7z / ZIP"), true), true);
     } else {

@@ -1,10 +1,10 @@
-# 7-Zip Context
+# NestZip
 
-面向 Windows 11 和 macOS 的压缩工作台。压缩引擎直接编译自 7-Zip 源码，不需要另行安装 7-Zip。
+NestZip（原 7-Zip Context）是面向 Windows 11 和 macOS 的压缩工作台。压缩引擎直接编译自 7-Zip 源码，不需要另行安装 7-Zip。
 
 ## macOS
 
-Apple Silicon 版本面向 macOS 14.4 及以上。打开 DMG，将 `7-Zip Context.app` 拖到“应用程序”。可以拖入文件和文件夹，也可以在 Finder 选中文件后，从右键菜单的“服务”选择“7-Zip Context 解压并整理”或“7-Zip Context 添加到压缩包”。菜单栏提供快捷面板和退出入口。
+Apple Silicon 版本面向 macOS 14.4 及以上。打开 DMG，将 `NestZip.app` 拖到“应用程序”。可以拖入文件和文件夹，也可以在 Finder 选中文件后，从右键菜单的“服务”选择“NestZip 解压并整理”或“NestZip 添加到压缩包”。菜单栏提供快捷面板和退出入口。
 
 密码库文件位于 `~/Library/Application Support/7ZipContext/password-lists.dat`，密钥保存在当前用户的钥匙串中。Mac 版可以下载并校验对应的 DMG，确认后打开磁盘映像。请退出应用并手动拖动替换。缺少校验清单的旧版仍可从发行页下载。
 
@@ -74,6 +74,8 @@ cmake --build build/mac --target mac-package
 通用组件、内置日志与跨项目同步方式见[更新组件说明](components/updates/README.md)。
 
 更新来源为项目 GitHub Releases。下载前核对仓库与版本对应的附件名称，下载后校验长度和 `SHA256SUMS.txt` 中的 SHA-256；下载可取消，校验失败不能安装。当前公开版本尚未提供对应更新附件时，会明确提示缺少可校验更新包。
+GitHub 仓库已更名为 NestZip。7-Zip Context v1.0.68 及更早版本会校验下载地址中的旧仓库名。首次升级时，请从 [Releases](https://github.com/Nowaterisenough/NestZip/releases) 下载以 NestZip 开头的安装包并手动安装一次。NestZip 沿用原有设置和密码库，后续通过固定仓库 ID 检查更新。
+
 
 如果下载中断、字节数不符或哈希不匹配，程序会丢弃本次下载，通过 GitHub 的附件 API 重新下载同一个包，再按原清单校验。两次都失败时会显示具体原因；点击“重新下载”即可重试，不必重新检查版本。
 
@@ -169,12 +171,13 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 发布附件包括：
 
-- `7ZipContext-版本-windows-x64-msvc.msi` / `-msvc-portable.zip`：MSVC 构建的安装包和便携包。
-- `7ZipContext-版本-windows-x64-ucrt.msi` / `-ucrt-portable.zip`：MSYS2 UCRT64 GCC 构建的安装包和便携包。
-- `7ZipContext-版本-macos-arm64.dmg` 包含 Apple Silicon 应用。
+- `NestZip-版本-windows-x64-Setup.exe` 为 Windows 当前用户安装包，使用 MSVC 构建。安装到 `%LOCALAPPDATA%\Programs\NestZip` 后支持静默更新。
+- `NestZip-版本-windows-x64-msvc.msi` / `-msvc-portable.zip`：MSVC 构建的安装包和便携包。
+- `NestZip-版本-windows-x64-ucrt.msi` / `-ucrt-portable.zip`：MSYS2 UCRT64 GCC 构建的安装包和便携包。
+- `NestZip-版本-macos-arm64.dmg` 包含 Apple Silicon 应用。
 - `changelog.json` 按版本保存分类更新内容，供应用直接读取。
 - 两套 MSI 是同一应用的替代构建；安装同版本的另一套 MSI 会替换现有安装，不并排安装。便携包应解压到各自独立的目录。
-- 旧文件名 `7ZipContext-版本-windows-x64.msi` / `-portable.zip` 保留为 MSVC 包的兼容别名，保证旧版本自动更新可用。新版本在线更新只选择自身工具链的附件。
+- 历史版本的安装包仍使用 7ZipContext 前缀。无工具链后缀的 Windows 兼容包对应 MSVC。
 - `SHA256SUMS.txt`：发布附件的 SHA-256 校验值。
 - `build-info-msvc.json` / `build-info-ucrt.json`：各自的编译器名称、实际版本、Qt 版本、源码提交和打包检查结果；`build-info.json` 汇总两个构建。
 
@@ -184,7 +187,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 无需配置个人访问令牌，发布使用 GitHub 自动提供的 `GITHUB_TOKEN`；只有发布任务请求 `contents: write` 权限。工作流必须先提交并推送到 GitHub 才会触发。
 
-在 Windows 本地验证打包流程（先安装 .NET 8 SDK，并完成 CMake 构建）：
+在 Windows 本地验证打包流程（先安装 .NET 8 SDK，MSVC 打包还需 Inno Setup 6.3 或更高版本，并完成 CMake 构建）：
 
 ```powershell
 cmake -S . -B build -D7ZIPCONTEXT_VERSION=1.1.0
@@ -229,9 +232,11 @@ MSVC 多配置构建需添加对应的 `--config Release`，程序位于 `build/
 
 ## 安装程序和右键菜单
 
-MSI 默认安装到 `C:\Program Files\7ZipContext`，在开始菜单创建“7-Zip Context”入口，并在 Windows 安装记录中保存安装位置。普通安装无需开发者模式；文件和文件夹的常规右键菜单提供“解压并整理”和“添加到压缩包”，Windows 11 上可从“显示更多选项”进入。
+推荐使用当前用户安装包，可通过 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 静默安装。它在当前用户的开始菜单及文件、文件夹右键菜单中注册 NestZip。
 
-程序文件内嵌多尺寸 Windows 图标，开始菜单快捷方式和已安装应用使用同一个“7”标志。稀疏包包含对应尺寸的开始菜单图标。图标源于程序已有的绘制代码，可构建 `ExportAppIcon` 目标并运行 `ExportAppIcon.exe <输出目录>` 重新生成 ICO 和 PNG；生成过程不显示桌面窗口。
+MSI 默认安装到 `C:\Program Files\7ZipContext`，在开始菜单创建“NestZip”入口，并在 Windows 安装记录中保存安装位置。普通安装无需开发者模式；文件和文件夹的常规右键菜单提供“解压并整理”和“添加到压缩包”，Windows 11 上可从“显示更多选项”进入。
+
+程序文件内嵌多尺寸 Windows 图标，开始菜单快捷方式和已安装应用使用同一个拉链包裹图标。稀疏包包含对应尺寸的开始菜单图标。图标源于程序已有的绘制代码，可构建 `ExportAppIcon` 目标并运行 `ExportAppIcon.exe <输出目录>` 重新生成 ICO 和 PNG；生成过程不显示桌面窗口。
 
 Windows 11 新式一级右键菜单依赖稀疏包身份。目前未签名的稀疏包只会在系统已允许开发模式时尝试注册；策略不允许或注册失败时保留完整桌面程序和常规右键菜单，不回滚 MSI。安装器不会开启开发者模式、导出私钥、添加受信任证书或强制重启资源管理器。可选注册日志位于 `%LOCALAPPDATA%\7ZipContext\registration.log`。
 
