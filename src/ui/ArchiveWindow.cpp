@@ -353,35 +353,58 @@ QIcon ArchiveIcon(bool menuBar) {
         QPixmap image(size, size); image.fill(Qt::transparent);
         QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 64.0, size / 64.0);
-        if (!menuBar) {
-            painter.setPen(QPen(QColor("#454851"), 1.25));
-            painter.setBrush(QColor("#f5f5f7"));
-            painter.drawRoundedRect(QRectF(0.625, 0.625, 62.75, 62.75), 14, 14);
-        }
-        const double scale = menuBar ? 1.32 : 1.2;
-        painter.translate(32, 32);
-        painter.scale(scale, scale);
-        painter.translate(-32, -32);
-        const QColor ink(menuBar ? "#000000" : "#22242a");
-        painter.setPen(QPen(ink, menuBar ? 4.2 : 3.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.setBrush(Qt::NoBrush);
-        QPainterPath box;
-        box.moveTo(13, 24);
-        box.lineTo(19, 15); box.quadTo(20, 13, 23, 13);
-        box.lineTo(41, 13); box.quadTo(44, 13, 45, 15);
-        box.lineTo(51, 24); box.lineTo(51, 46);
-        box.quadTo(51, 51, 46, 51); box.lineTo(18, 51);
-        box.quadTo(13, 51, 13, 46); box.closeSubpath();
-        painter.drawPath(box);
-        painter.drawLine(13, 24, 51, 24);
-        painter.drawLine(32, 13, 32, 24);
-        if (size <= 20 && !menuBar) {
-            painter.drawLine(32, 24, 32, 32);
+        painter.setPen(Qt::NoPen);
+        if (menuBar) {
+            painter.translate(32, 32);
+            painter.scale(1.23, 1.23);
+            painter.translate(-32, -32);
         } else {
-            painter.fillRect(27, 25, 5, 5, ink);
-            painter.fillRect(32, 30, 5, 5, ink);
+            QLinearGradient tile(32, 0, 32, 64);
+            tile.setColorAt(0, QColor("#ffffff"));
+            tile.setColorAt(1, QColor("#eceef5"));
+            painter.setBrush(tile);
+            painter.drawRoundedRect(QRectF(0, 0, 64, 64), 14, 14);
         }
-        painter.drawRoundedRect(QRectF(27.5, 35, 9, 9), 3, 3);
+
+        // The two ends of the folded N are related by a half turn.
+        QPainterPath end;
+        end.moveTo(10, 19);
+        end.quadTo(10, 16, 14, 16);
+        end.lineTo(24, 16);
+        end.lineTo(24, 44.5);
+        end.quadTo(24, 48.5, 20.5, 50.2);
+        end.lineTo(13.5, 53.7);
+        end.quadTo(10, 55.4, 10, 51.5);
+        end.closeSubpath();
+        QLinearGradient fold(10, 48, 24, 22);
+        fold.setColorAt(0, QColor("#343754"));
+        fold.setColorAt(1, QColor("#101127"));
+        painter.setBrush(menuBar ? QBrush(Qt::black) : QBrush(fold));
+        painter.drawPath(end);
+        painter.save();
+        painter.translate(64, 64);
+        painter.rotate(180);
+        painter.drawPath(end);
+        painter.restore();
+
+        QPainterPath ribbon;
+        ribbon.moveTo(10, 19);
+        ribbon.cubicTo(10, 16, 11.3, 14.5, 14, 13.2);
+        ribbon.lineTo(20.2, 10.2);
+        ribbon.quadTo(24.1, 8.3, 27, 12);
+        ribbon.lineTo(50.5, 42.3);
+        ribbon.quadTo(54, 46.8, 54, 45);
+        ribbon.cubicTo(54, 48, 52.7, 49.5, 50, 50.8);
+        ribbon.lineTo(43.8, 53.8);
+        ribbon.quadTo(39.9, 55.7, 37, 52);
+        ribbon.lineTo(13.5, 21.7);
+        ribbon.quadTo(10, 17.2, 10, 19);
+        QLinearGradient front(15, 12, 49, 52);
+        front.setColorAt(0, QColor("#899bff"));
+        front.setColorAt(0.5, QColor("#5c66ef"));
+        front.setColorAt(1, QColor("#5442cd"));
+        painter.setBrush(menuBar ? QBrush(Qt::black) : QBrush(front));
+        painter.drawPath(ribbon);
         painter.end(); icon.addPixmap(image);
     }
     icon.setIsMask(menuBar);
