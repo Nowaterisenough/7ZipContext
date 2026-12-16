@@ -25,9 +25,14 @@ if(BUILD_TESTING)
     endforeach()
 endif()
 
+add_executable(NestZipUpdate src/macos/ApplyUpdate.mm)
+target_compile_options(NestZipUpdate PRIVATE -fobjc-arc)
+target_link_libraries(NestZipUpdate PRIVATE "-framework Foundation")
+
 find_program(MACDEPLOYQT macdeployqt HINTS "${Qt6_DIR}/../../../bin" REQUIRED)
 add_custom_target(mac-package
     COMMAND /bin/bash "${CMAKE_SOURCE_DIR}/scripts/ci/Build-MacPackage.sh"
             "$<TARGET_BUNDLE_DIR:7ZipContextApp>" "${MACDEPLOYQT}" "${CMAKE_BINARY_DIR}/dist"
-    DEPENDS 7ZipContextApp
+            "$<TARGET_FILE:NestZipUpdate>"
+    DEPENDS 7ZipContextApp NestZipUpdate
     VERBATIM)

@@ -101,6 +101,14 @@ UpdateManager::UpdateManager(QObject* parent, QNetworkAccessManager* network, QS
     applicationDirectory_ = applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory;
     cacheDirectory_ = cacheDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/7ZipContext/updates" : cacheDirectory;
     mode_ = mode.isEmpty() ? (ManagedInstallation(applicationDirectory_) ? "msi" : "portable") : mode;
+#ifdef Q_OS_MACOS
+    const QDir bin(applicationDirectory_);
+    supportsSilentInstall_ = QFileInfo(bin.filePath("../Helpers/NestZipUpdate")).isExecutable() &&
+        QFileInfo(bin.filePath("../../..")).isWritable();
+#else
+    supportsSilentInstall_ = mode_ == "portable" && QFileInfo(applicationDirectory_).isWritable() &&
+        QFileInfo(QDir(applicationDirectory_).filePath("Apply-Update.ps1")).isFile();
+#endif
     network_ = network ? network : new QNetworkAccessManager(this);
     feed_ = std::make_unique<updates::GitHubFeed>(*network_, repository_, QDir(cacheDirectory_).filePath("changelog.json"),
                                                 QStringList{QStringLiteral("安装包说明")});
@@ -176,6 +184,18 @@ void UpdateManager::setAutoCheck(bool enabled) {
 
 void UpdateManager::setAutoDownload(bool enabled) {
     settings_.setValue("Updates/AutoDownload", enabled);
+    emit changed();
+}
+
+bool UpdateManager::silentInstallPending() const {
+    return state_ == State::Ready && autoCheck_ && autoDownload() && silentInstall() &&
+        settings_.value("Updates/Cancelled").toString() != release_.version &&
+        settings_.value("Updates/Deferred").toString() != release_.version;
+}
+
+void UpdateManager::setSilentInstall(bool enabled) {
+    settings_.setValue("Updates/SilentInstall", enabled);
+    if (enabled) settings_.remove("Updates/Deferred");
     emit changed();
 }
 
@@ -454,9 +474,17 @@ void UpdateManager::startPackageDownload(bool useApi) {
     });
 }
 void UpdateManager::cancel() {
+    if (silentInstallPending()) {
+        settings_.setValue("Updates/Deferred", release_.version);
+        setState(State::Ready, QStringLiteral("已取消此版本的静默更新，仍可手动安装"));
+        return;
+    }
     if (state_ != State::Checking && state_ != State::Downloading) return;
     const bool checking = state_ == State::Checking;
-    if (!checking) settings_.setValue("Updates/Cancelled", release_.version);
+    if (!checking) {
+        settings_.setValue("Updates/Cancelled", release_.version);
+        settings_.remove("Updates/CachedName");
+    }
     discardTransfer();
     setState(checking ? State::Idle : State::Available, checking ? QStringLiteral("已取消检查") : QStringLiteral("已取消更新下载"));
 }
@@ -493,7 +521,7 @@ void UpdateManager::pollInstallation() {
 }
 #endif
 
-bool UpdateManager::install(QString& error) {
+bool UpdateManager::install(QString& error, bool restart) {
     error.clear();
     if (state_ != State::Ready || packagePath_.isEmpty()) { error = QStringLiteral("请先下载并校验更新"); return false; }
     const auto reject = [&](const QString& message) { error = message; setState(State::Ready, message); return false; };
@@ -503,10 +531,27 @@ bool UpdateManager::install(QString& error) {
         setState(State::DownloadFailed, error);
         return false;
     }
+    // An interrupted or failed helper must not start a restart loop on the next launch.
+    settings_.setValue("Updates/Deferred", release_.version);
 #ifdef Q_OS_MACOS
-    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath_)))
-        return reject(QStringLiteral("无法打开磁盘映像，请重试"));
-    setState(State::Ready, QStringLiteral("请退出应用后，将磁盘映像中的应用拖到“应用程序”"));
+    if (!supportsSilentInstall_) {
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath_)))
+            return reject(QStringLiteral("无法打开磁盘映像，请重试"));
+        setState(State::Ready, QStringLiteral("请退出应用后，将 NestZip 拖到可写的应用程序目录"));
+        return true;
+    }
+#endif
+    installResultPath_ = QDir(workDirectory_).filePath("update-result.json");
+    if (QFileInfo::exists(installResultPath_)) {
+        const auto previous = QDir(workDirectory_).filePath("update-result.previous-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json");
+        if (!QFile::rename(installResultPath_, previous)) return reject(QStringLiteral("无法保存上一次更新结果，请稍后重试"));
+    }
+#ifdef Q_OS_MACOS
+    const auto helper = QDir(applicationDirectory_).absoluteFilePath("../Helpers/NestZipUpdate");
+    const QStringList arguments{packagePath_, QString::fromLatin1(checksum_), release_.version,
+        QString::number(QCoreApplication::applicationPid()), restart ? "restart" : "exit"};
+    if (!QProcess::startDetached(QDir::cleanPath(helper), arguments, workDirectory_))
+        return reject(QStringLiteral("无法启动更新组件"));
 #else
     if (mode_ == "portable") {
         QTemporaryFile writable(QDir(applicationDirectory_).filePath(".7zipcontext-write-XXXXXX"));
@@ -520,24 +565,20 @@ bool UpdateManager::install(QString& error) {
         return reject(QStringLiteral("无法准备更新组件，请使用完整发行包"));
     }
     wchar_t system[MAX_PATH]{}; if (!GetSystemDirectoryW(system, MAX_PATH)) return reject(QStringLiteral("无法定位系统更新工具"));
-    installResultPath_ = QDir(workDirectory_).filePath("update-result.json");
-    if (QFileInfo::exists(installResultPath_)) {
-        const auto previous = QDir(workDirectory_).filePath("update-result.previous-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json");
-        if (!QFile::rename(installResultPath_, previous)) return reject(QStringLiteral("无法保存上一次更新结果，请稍后重试"));
-    }
     const auto powershell = QDir(QString::fromWCharArray(system)).filePath("WindowsPowerShell/v1.0/powershell.exe");
-    const QStringList arguments{"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", helper,
+    QStringList arguments{"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", helper,
         "-Package", packagePath_, "-Sha256", QString::fromLatin1(checksum_), "-Version", release_.version, "-TargetDirectory", applicationDirectory_,
         "-Mode", mode_, "-ParentPid", QString::number(QCoreApplication::applicationPid())};
+    if (!restart) arguments.append("-NoRestart");
     QProcess process; process.setProgram(powershell); process.setArguments(arguments); process.setWorkingDirectory(workDirectory_);
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* arguments) { arguments->flags |= CREATE_NO_WINDOW; });
     stopInstallationMonitor();
     if (!process.startDetached(&helperPid_)) return reject(QStringLiteral("无法启动更新组件"));
     helperProcessHandle_ = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(helperPid_));
-    settings_.setValue("Updates/ResultFile", installResultPath_);
-    setState(State::Installing, QStringLiteral("正在安装更新，程序将重新启动…"));
     installMonitor_.start();
 #endif
+    settings_.setValue("Updates/ResultFile", installResultPath_);
+    setState(State::Installing, QStringLiteral("正在安装更新…"));
     settings_.setValue("updates/confirmed", "v" + release_.version);
     settings_.sync();
     return true;

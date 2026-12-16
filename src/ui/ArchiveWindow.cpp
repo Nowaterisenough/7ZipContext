@@ -1019,8 +1019,17 @@ QWidget* ArchiveWindow::makeSettingsPage(bool about) {
         channel_ = pick("updateChannel", "更新渠道", {"每个版本", "每日版", "稳定版"}, {"every", "daily", "stable"},
             [](UpdateManager& m, const QString& value) { m.setChannel(value); });
         channel_->setToolTip(QStringLiteral("每日版每天选取一次。稳定版每周选取已发布至少三天的正式版本。"));
-        autoDownload_ = toggle("autoDownloadUpdate", "自动下载更新", "后台每 24 小时最多下载一次，安装前仍需确认",
-                               &UpdateManager::setAutoDownload, true);
+        autoDownload_ = toggle("autoDownloadUpdate", "自动下载更新", "后台每 24 小时最多下载一次",
+                               &UpdateManager::setAutoDownload);
+        auto silentHint = QStringLiteral("收起窗口且空闲时自动安装并重启，也可在退出时安装");
+        if (!manager.supportsSilentInstall()) {
+#ifdef Q_OS_MACOS
+            silentHint = QStringLiteral("请将发行版拖到可写的应用程序目录");
+#else
+            silentHint = QStringLiteral("请使用当前用户安装版或可写目录中的便携版");
+#endif
+        }
+        silentUpdate_ = toggle("silentUpdate", "静默更新", silentHint, &UpdateManager::setSilentInstall, true);
         layout->addWidget(updates);
         connect(checkUpdate_, &QPushButton::clicked, &manager, &UpdateManager::check);
         connect(cancelUpdate_, &QPushButton::clicked, &manager, &UpdateManager::cancel);
@@ -1352,7 +1361,8 @@ void ArchiveWindow::syncUpdates() {
     if (!updateStatus_) return;
     auto& update = controller_.updates();
     using State = UpdateManager::State;
-    updateStatus_->setText(update.status());
+    const bool pending = update.silentInstallPending();
+    updateStatus_->setText(pending ? QStringLiteral("版本 %1 已校验，等待空闲或退出时安装").arg(update.release().version) : update.status());
     shell_->updateBadge->setVisible(update.pending() && update.showBadge());
     shell_->updateBadge->setText(update.state() == State::Ready ? QStringLiteral("更新就绪") :
                                  update.state() == State::Downloading ? QStringLiteral("下载中") : QStringLiteral("更新"));
@@ -1362,7 +1372,7 @@ void ArchiveWindow::syncUpdates() {
     const bool retry = update.state() == UpdateManager::State::DownloadFailed;
     checkUpdate_->setVisible(update.state() == UpdateManager::State::Idle || update.state() == UpdateManager::State::Error || retry);
 #ifdef Q_OS_MACOS
-    installUpdate_->setText(QStringLiteral("打开磁盘映像"));
+    installUpdate_->setText(update.supportsSilentInstall() ? QStringLiteral("安装并重启") : QStringLiteral("打开磁盘映像"));
     installUpdate_->setAccessibleName(installUpdate_->text());
     if (!update.canDownload()) downloadUpdate_->setText(QStringLiteral("打开发行页"));
     else downloadUpdate_->setText(retry ? QStringLiteral("重新下载") : QStringLiteral("下载更新"));
@@ -1374,12 +1384,15 @@ void ArchiveWindow::syncUpdates() {
     installUpdate_->setEnabled(!controller_.busy());
     installUpdate_->setToolTip(controller_.busy() ? QStringLiteral("当前任务结束后可以安装更新") : installUpdate_->text());
     downloadUpdate_->setAccessibleName(downloadUpdate_->text());
-    cancelUpdate_->setVisible(update.state() == UpdateManager::State::Checking || update.state() == UpdateManager::State::Downloading);
+    cancelUpdate_->setVisible(pending || update.state() == UpdateManager::State::Checking || update.state() == UpdateManager::State::Downloading);
+    cancelUpdate_->setToolTip(pending ? QStringLiteral("取消此版本的静默更新") : QStringLiteral("取消"));
     const QScopedValueRollback<bool> syncing(synchronizing_, true);
     autoUpdate_->setCurrentIndex(update.autoCheck() ? 1 : 0);
     showBadge_->setCurrentIndex(update.showBadge() ? 1 : 0);
     autoDownload_->setCurrentIndex(update.autoDownload() ? 1 : 0);
     autoDownload_->setEnabled(update.autoCheck());
+    silentUpdate_->setCurrentIndex(update.silentInstall() ? 1 : 0);
+    silentUpdate_->setEnabled(update.supportsSilentInstall() && update.autoCheck() && update.autoDownload());
     interval_->setEnabled(update.autoCheck());
     channel_->setEnabled(!update.busy());
     interval_->setCurrentIndex(interval_->findData(QString::number(update.intervalMinutes())));

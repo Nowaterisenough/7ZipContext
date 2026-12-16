@@ -113,13 +113,17 @@ void ArchiveController::setStatus(const QString& text, StatusKind kind) {
     emit statusChanged(text);
 }
 void ArchiveController::notifyOptions() { emit optionsChanged(); }
-bool ArchiveController::installUpdate() {
+bool ArchiveController::canRestartForUpdate() const {
+    return !busy() && !quitAfterJob_ && archives.empty() && mediaInputs.isEmpty() &&
+        sources.isEmpty() && discoveredInputFiles.isEmpty() && tasks.isEmpty() &&
+        extractPassword.isEmpty() && compressPassword.isEmpty() && extractDestination.isEmpty() &&
+        compressDestination.isEmpty() && archiveName == QStringLiteral("Archive") && volumeSize.isEmpty();
+}
+bool ArchiveController::installUpdate(bool restart) {
     if (busy()) { setStatus(QStringLiteral("请等待当前任务结束后再安装更新")); return false; }
     QString error;
-    if (!updates_.install(error)) { setStatus(error); return false; }
-#ifdef Q_OS_WIN
-    emit quitReady();
-#endif
+    if (!updates_.install(error, restart)) { setStatus(error); return false; }
+    if (restart && updates_.state() == UpdateManager::State::Installing) emit quitReady();
     return true;
 }
 void ArchiveController::savePreferences() {

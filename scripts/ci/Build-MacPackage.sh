@@ -4,6 +4,7 @@ set -euo pipefail
 source_app=$1
 deploy_tool=$2
 out=$3
+updater=$4
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$out"
 work=$(mktemp -d "$out/.package.XXXXXXXX")
@@ -19,6 +20,9 @@ for size in 16 32 128 256 512; do
     sips -z "$((size * 2))" "$((size * 2))" "$repo/Package/Assets/icon.png" --out "$work/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$work/AppIcon.iconset" -o "$resources/AppIcon.icns"
+mkdir -p "$bundle/Contents/Helpers"
+install -m 755 "$updater" "$bundle/Contents/Helpers/NestZipUpdate"
+codesign --force --sign - "$bundle/Contents/Helpers/NestZipUpdate"
 "$deploy_tool" "$bundle" -no-strip -codesign=-
 codesign --verify --deep --strict "$bundle"
 QT_QPA_PLATFORM=cocoa "$bundle/Contents/MacOS/NestZip" --smoke-test

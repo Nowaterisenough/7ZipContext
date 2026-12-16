@@ -178,6 +178,27 @@ int main(int argc, char** argv) {
     QObject::connect(show, &QAction::triggered, &mainWindow, showMain);
     QObject::connect(quit, &QAction::triggered, &controller, &ArchiveController::requestQuit);
     ConnectApplicationExit(controller, app);
+    auto& updates = controller.updates();
+    QTimer idleUpdate;
+    idleUpdate.setInterval(10000);
+    QObject::connect(&updates, &UpdateManager::changed, &app, [&] {
+        if (updates.silentInstallPending()) idleUpdate.start();
+        else idleUpdate.stop();
+    });
+    QObject::connect(&idleUpdate, &QTimer::timeout, &app, [&] {
+        if (!updates.silentInstallPending() || !controller.canRestartForUpdate() ||
+            mainWindow.isVisible() || popup.isVisible() || menu.isVisible() ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget() ||
+            server.hasPendingConnections()) return;
+#ifdef Q_OS_MACOS
+        if (finder.batch.isActive()) return;
+#endif
+        controller.installUpdate();
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &controller, [&] {
+        // Explicit quit is also a safe opportunity to update, without reopening the tray.
+        if (!controller.busy() && updates.silentInstallPending()) controller.installUpdate(false);
+    });
     QObject::connect(&popup, &ArchiveWindow::expandRequested, &mainWindow, [&](const QString& page) {
         mainWindow.navigate(page); showMain();
     });
@@ -237,7 +258,7 @@ int main(int argc, char** argv) {
     });
 #endif
     tray.show();
-    controller.updates().start();
+    updates.start();
     dispatch(arguments);
     const int result = app.exec();
 #ifdef Q_OS_MACOS

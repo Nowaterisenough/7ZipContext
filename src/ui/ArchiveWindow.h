@@ -110,5 +110,5 @@ private:
     QPushButton* openNotes_ = nullptr;
     QComboBox *interval_ = nullptr, *channel_ = nullptr, *notesWhen_ = nullptr;
     QPushButton *checkUpdate_ = nullptr, *downloadUpdate_ = nullptr, *installUpdate_ = nullptr, *cancelUpdate_ = nullptr;
-    desktop::SegmentedTabBar *autoUpdate_ = nullptr, *autoDownload_ = nullptr, *showBadge_ = nullptr;
+    desktop::SegmentedTabBar *autoUpdate_ = nullptr, *autoDownload_ = nullptr, *silentUpdate_ = nullptr, *showBadge_ = nullptr;
 };

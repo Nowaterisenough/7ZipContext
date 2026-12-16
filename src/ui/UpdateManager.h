@@ -33,7 +33,10 @@ public:
     const UpdateRelease& release() const { return release_; }
     QString packagePath() const { return packagePath_; }
     bool autoCheck() const { return autoCheck_; }
-    bool autoDownload() const { return settings_.value("Updates/AutoDownload", false).toBool(); }
+    bool autoDownload() const { return settings_.value("Updates/AutoDownload", supportsSilentInstall_).toBool(); }
+    bool supportsSilentInstall() const { return supportsSilentInstall_; }
+    bool silentInstall() const { return supportsSilentInstall_ && settings_.value("Updates/SilentInstall", true).toBool(); }
+    bool silentInstallPending() const;
     bool showBadge() const { return settings_.value("Updates/Badge", true).toBool(); }
     QString channel() const { return settings_.value("Updates/Channel", "every").toString(); }
     QString notesWhen() const { return settings_.value("updates/when", "before").toString(); }
@@ -52,6 +55,7 @@ public:
     void setIntervalMinutes(int minutes);
     void setChannel(const QString& value);
     void setAutoDownload(bool enabled);
+    void setSilentInstall(bool enabled);
     void setShowBadge(bool enabled);
     bool busy() const { return state_ == State::Checking || state_ == State::Downloading || state_ == State::Installing; }
     qint64 received() const { return received_; }
@@ -59,7 +63,7 @@ public:
     void check();
     void download();
     void cancel();
-    bool install(QString& error);
+    bool install(QString& error, bool restart = true);
     static bool parseRelease(const QByteArray& data, const QString& repository, const QString& mode, UpdateRelease& release, QString& error, const QString& toolchain = {});
     static bool parseChecksum(const QByteArray& data, const QString& filename, QByteArray& checksum);
     static bool newer(const QString& candidate, const QString& current);
@@ -82,6 +86,7 @@ private:
     QString currentVersion_, repository_, applicationDirectory_, cacheDirectory_, mode_;
     QString status_ = QStringLiteral("尚未检查更新"), packagePath_, workDirectory_;
     bool autoCheck_ = true;
+    bool supportsSilentInstall_ = false;
     bool started_ = false;
     QSettings settings_;
     QTimer clock_;

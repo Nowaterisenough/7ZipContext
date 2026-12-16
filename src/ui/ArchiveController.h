@@ -80,7 +80,8 @@ public:
     bool removePasswords(const QStringList& values);
     bool setPasswordEnabled(const QString& value, bool enabled);
     UpdateManager& updates() { return updates_; }
-    bool installUpdate();
+    bool installUpdate(bool restart = true);
+    bool canRestartForUpdate() const;
     int passwordAttempt() const { return passwordAttempt_; }
     int passwordTotal() const { return passwordTotal_; }
     bool matchingPassword() const { return phase_ == Phase::Passwords; }

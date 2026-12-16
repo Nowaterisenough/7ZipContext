@@ -143,6 +143,51 @@ private slots:
         QVERIFY(manager.release().package.isEmpty());
     }
 
+    void silentInstallHonorsPreferencesAndDeferral() {
+        QTemporaryDir temp;
+        Network network;
+        QString bin = temp.path();
+#ifdef Q_OS_MACOS
+        bin += "/NestZip.app/Contents/MacOS";
+        QVERIFY(QDir().mkpath(bin));
+        QVERIFY(QDir(bin).mkpath("../Helpers"));
+        QFile helper(bin + "/../Helpers/NestZipUpdate");
+#else
+        QFile helper(bin + "/Apply-Update.ps1");
+#endif
+        QVERIFY(helper.open(QIODevice::WriteOnly));
+        helper.close();
+#ifdef Q_OS_MACOS
+        QVERIFY(helper.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+#endif
+        const auto sums = QCryptographicHash::hash("package", QCryptographicHash::Sha256).toHex() + "  " + Filename.toUtf8();
+        network.responses = {{Release()}, {sums}, {"package"}, {Release()}, {sums}};
+        {
+            UpdateManager manager(nullptr, &network, "1.1.0", Repository, bin, temp.path(), "portable");
+            QVERIFY(manager.autoDownload() && manager.silentInstall());
+            manager.setChannel("daily");
+            manager.start();
+            manager.setChannel("every");
+            QTRY_COMPARE(manager.state(), UpdateManager::State::Ready);
+            QVERIFY(manager.silentInstallPending());
+            manager.setAutoCheck(false);
+            QVERIFY(!manager.silentInstallPending());
+            manager.setAutoCheck(true);
+            manager.cancel();
+            QVERIFY(!manager.silentInstallPending());
+            manager.setAutoDownload(false);
+        }
+        UpdateManager next(nullptr, &network, "1.1.0", Repository, bin, temp.path(), "portable");
+        QVERIFY(!next.autoDownload());
+        next.check();
+        QTRY_COMPARE(next.state(), UpdateManager::State::Ready);
+        next.setAutoDownload(true);
+        QVERIFY(!next.silentInstallPending());
+        next.setSilentInstall(true);
+        QVERIFY(next.silentInstallPending());
+        next.setSilentInstall(false);
+        QVERIFY(!next.silentInstallPending());
+    }
     void cacheVerifiedBeforeReuseAndInstall() {
         QTemporaryDir temp;
         Network network;

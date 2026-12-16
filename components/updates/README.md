@@ -17,7 +17,7 @@ python3 tests/ReleaseNotesTests.py
 - [ReleaseFeed](github_feed.cpp) 提供结构化历史、旧版 Markdown 兼容、缓存、版本范围和渠道时间计算。版本必须符合本项目的三段式版本规则。
 - [ReleaseWidgets](notes_dialog.cpp) 负责跨版本合并展示、版本菜单、折叠、重试和操作确认。界面只展示纯文本。
 - [UpdateManager](../../src/ui/UpdateManager.cpp) 沿用本项目的仓库白名单、严格重定向、流式写入、GitHub 附件 API 重试及 MSI 版本限制。复用通用组件的会话状态和缓存校验。日志不能改变目标安装包、校验值或执行命令。
-- [ArchiveWindow](../../src/ui/ArchiveWindow.cpp) 将同一个更新管理器连接到主窗口和快捷面板。[ArchiveController](../../src/ui/ArchiveController.cpp) 在执行安装前复查任务状态。Windows 沿用现有安装和回滚脚本，macOS 打开校验后的磁盘映像，交由用户完成替换。
+- [ArchiveWindow](../../src/ui/ArchiveWindow.cpp) 将同一个更新管理器连接到主窗口和快捷面板。[ArchiveController](../../src/ui/ArchiveController.cpp) 在执行安装前复查任务状态。Windows 当前用户版和便携版使用 ZIP 更新和回滚脚本。macOS 由应用内的更新程序挂载映像并交换应用，启动检查失败时恢复原版。
 
 ## 日志发布
 
