@@ -353,17 +353,17 @@ QIcon ArchiveIcon(bool menuBar) {
         QPixmap image(size, size); image.fill(Qt::transparent);
         QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 64.0, size / 64.0);
-        if (menuBar) {
-            painter.translate(32, 32);
-            painter.scale(1.32, 1.32);
-            painter.translate(-32, -32);
-        } else {
-            painter.setPen(QPen(QColor("#454851"), 3));
+        if (!menuBar) {
+            painter.setPen(QPen(QColor("#454851"), 1.25));
             painter.setBrush(QColor("#f5f5f7"));
-            painter.drawRoundedRect(QRectF(1.5, 1.5, 61, 61), 14.5, 14.5);
+            painter.drawRoundedRect(QRectF(0.625, 0.625, 62.75, 62.75), 14, 14);
         }
-        const QColor ink(menuBar ? "#000000" : "#303238");
-        painter.setPen(QPen(ink, 4.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const double scale = menuBar ? 1.32 : 1.2;
+        painter.translate(32, 32);
+        painter.scale(scale, scale);
+        painter.translate(-32, -32);
+        const QColor ink(menuBar ? "#000000" : "#22242a");
+        painter.setPen(QPen(ink, menuBar ? 4.2 : 3.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.setBrush(Qt::NoBrush);
         QPainterPath box;
         box.moveTo(13, 24);
