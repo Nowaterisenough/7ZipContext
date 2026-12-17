@@ -183,7 +183,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 发布附件包括：
 
-- `NestZip-windows-x64.exe` 为 Windows 单文件自安装入口，内置 MSVC 版及其运行库。安装到 `%LOCALAPPDATA%\Programs\NestZip` 后支持静默更新。
+- `NestZip-windows-x64.exe` 是 Windows 单文件自安装包。首次确认目录后，程序直接解压并校验 Qt 桌面应用、插件和 MSVC 运行库，然后打开主窗口。默认位置为 `%LOCALAPPDATA%\Programs\NestZip`。
 - `NestZip-版本-windows-x64-msvc.msi` / `-msvc-portable.zip`：MSVC 构建的安装包和便携包。
 - `NestZip-版本-windows-x64-ucrt.msi` / `-ucrt-portable.zip`：MSYS2 UCRT64 GCC 构建的安装包和便携包。
 - `NestZip-版本-macos-arm64.dmg` 包含 Apple Silicon 应用。
@@ -199,7 +199,7 @@ GitHub Actions 工作流为 `.github/workflows/build.yml`，名称是 **Build an
 
 无需配置个人访问令牌，发布使用 GitHub 自动提供的 `GITHUB_TOKEN`；只有发布任务请求 `contents: write` 权限。工作流必须先提交并推送到 GitHub 才会触发。
 
-在 Windows 本地验证打包流程（先安装 .NET 8 SDK，MSVC 打包还需在 Visual Studio 开发人员 PowerShell 中使用 Inno Setup 6.3 或更高版本，并完成 CMake 构建）：
+在 Windows 本地验证打包流程前，请安装 .NET 8 SDK 并完成 CMake 构建。MSVC 打包需要 Python 3 和 Visual Studio 开发人员 PowerShell，使用仓库内的 7-Zip LZMA 解码器生成自安装 EXE。
 
 ```powershell
 cmake -S . -B build -D7ZIPCONTEXT_VERSION=1.1.0
@@ -244,7 +244,9 @@ MSVC 多配置构建需添加对应的 `--config Release`，程序位于 `build/
 
 ## 安装程序和右键菜单
 
-推荐使用当前用户安装包，可通过 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 静默安装。它在当前用户的开始菜单及文件、文件夹右键菜单中注册 NestZip。
+双击 `NestZip-windows-x64.exe` 后，点“安装”使用默认目录，或点“更改位置…”选择文件夹后直接安装。程序会在所选目录下创建 `NestZip` 子目录。如果选中的文件夹已叫 `NestZip`，就直接使用该目录。升级沿用原安装位置。安装完成后可删除下载文件，卸载可从 Windows“已安装的应用”进入。
+
+当前用户安装包在开始菜单及文件、文件夹右键菜单中注册 NestZip。传入 `/VERYSILENT` 或 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 可静默安装并跳过启动。
 
 MSI 默认安装到 `C:\Program Files\7ZipContext`，在开始菜单创建“NestZip”入口，并在 Windows 安装记录中保存安装位置。普通安装无需开发者模式；文件和文件夹的常规右键菜单提供“解压并整理”和“添加到压缩包”，Windows 11 上可从“显示更多选项”进入。
 
@@ -260,7 +262,7 @@ cd build/install
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-如果资源管理器尚未刷新新菜单，可以自行重新启动资源管理器或注销登录。仓库同时维护 WiX MSI 和 Inno Setup 打包配置，两者均包含桌面程序。
+如果资源管理器尚未刷新新菜单，可以自行重新启动资源管理器或注销登录。
 
 仅移除由当前程序目录注册的新式右键菜单：
 

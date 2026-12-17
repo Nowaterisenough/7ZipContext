@@ -4,9 +4,11 @@ param(
     [string]$InstallDir = 'build/ci-install',
     [string]$OutputDir = 'build/release-packages',
     [string]$DotnetExecutable = 'dotnet',
-    [string]$BuildDirectory = 'build'
+    [string]$BuildDirectory = 'build',
+    [switch]$SelfInstallerOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($SelfInstallerOnly -and $Toolchain -ne 'msvc') { throw 'The self-installer requires MSVC.' }
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Expected a three-part numeric version.' }
 $numericVersion = [version]$Version
 if ($numericVersion.Major -gt 255 -or $numericVersion.Minor -gt 255 -or $numericVersion.Build -gt 65535) { throw 'Version exceeds MSI limits.' }
@@ -74,6 +76,32 @@ $updateFiles = @(Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object 
 $updateManifest = [ordered]@{ format = 1; version = $Version; architecture = 'x64'; toolchain = $Toolchain; files = $updateFiles }
 [IO.File]::WriteAllText((Join-Path $stage 'update-manifest.json'),($updateManifest | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
 
+function Build-SelfInstaller {
+    & python (Join-Path $repository 'installer/pack_runtime.py') $stage $work
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compress the NestZip runtime.' }
+
+    $launcher = Join-Path $output 'NestZip-windows-x64.exe'
+    $resource = Join-Path $work 'NestZip.rc'
+    $versionInfo = Get-Content -LiteralPath (Join-Path $BuildDirectory 'generated/AppVersion.rc') -Raw
+    $versionInfo.Replace('7ZipContextApp.exe', 'NestZip-windows-x64.exe') | Set-Content -LiteralPath $resource -Encoding utf8
+    Get-Content -LiteralPath (Join-Path $work 'Runtime.rc') -Raw | Add-Content -LiteralPath $resource -Encoding utf8
+    & rc.exe /nologo /c65001 /fo (Join-Path $work 'NestZip.res') $resource
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot bundle the NestZip runtime.' }
+    $sevenZip = Join-Path $repository '3rd/7zip/C'
+    & cl.exe /nologo /c /O2 /MT "/Fo$work\LzmaDec.obj" (Join-Path $sevenZip 'LzmaDec.c')
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compile the 7-Zip LZMA decoder.' }
+    & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE "/I$sevenZip" "/I$work" "/Fo$work\NestZip.obj" "/Fe$launcher" (Join-Path $repository 'installer/NestZip.cpp') (Join-Path $work 'LzmaDec.obj') (Join-Path $work 'NestZip.res') /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED user32.lib uuid.lib
+    if ($LASTEXITCODE -ne 0 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($launcher).ProductVersion -ne $Version) { throw 'NestZip launcher build failed.' }
+    $embedded = Join-Path $work 'launcher.manifest'
+    & mt.exe -nologo "-inputresource:$launcher;#1" "-out:$embedded"
+    if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $embedded -SimpleMatch 'Microsoft.Windows.Common-Controls' -Quiet)) { throw 'Missing embedded TaskDialog dependency.' }
+}
+
+if ($SelfInstallerOnly) {
+    Build-SelfInstaller
+    return
+}
+
 Push-Location $repository
 try {
     $commit = & git rev-parse HEAD
@@ -100,26 +128,7 @@ try {
         -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -arch x64 `
         -intermediateFolder (Join-Path $work 'wixobj') -pdbtype none -o $msi
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi)) { throw 'MSI packaging failed.' }
-    if ($Toolchain -eq 'msvc') {
-        $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-        $iscc = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
-        $payload = Join-Path $work 'user-install.exe'
-        & $iscc /Qp "/DStagingDir=$stage" "/O$work" /Fuser-install (Join-Path $repository 'installer/7ZipContext.iss')
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $payload)) { throw 'User installer packaging failed.' }
-
-        $launcher = Join-Path $output 'NestZip-windows-x64.exe'
-        $resource = Join-Path $work 'NestZip.rc'
-        $versionInfo = Get-Content -LiteralPath (Join-Path $BuildDirectory 'generated/AppVersion.rc') -Raw
-        $versionInfo.Replace('7ZipContextApp.exe', 'NestZip-windows-x64.exe') | Set-Content -LiteralPath $resource -Encoding utf8
-        ('201 RCDATA "' + $payload.Replace('\','/') + '"') | Add-Content -LiteralPath $resource -Encoding utf8
-        & rc.exe /nologo /fo (Join-Path $work 'NestZip.res') $resource
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot bundle the NestZip runtime.' }
-        & cl.exe /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE "/Fo$work\NestZip.obj" "/Fe$launcher" (Join-Path $repository 'installer/NestZip.cpp') (Join-Path $work 'NestZip.res') /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED user32.lib uuid.lib
-        if ($LASTEXITCODE -ne 0 -or [Diagnostics.FileVersionInfo]::GetVersionInfo($launcher).ProductVersion -ne $Version) { throw 'NestZip launcher build failed.' }
-        $embedded = Join-Path $work 'launcher.manifest'
-        & mt.exe -nologo "-inputresource:$launcher;#1" "-out:$embedded"
-        if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $embedded -SimpleMatch 'Microsoft.Windows.Common-Controls' -Quiet)) { throw 'Missing embedded TaskDialog dependency.' }
-    }
+    if ($Toolchain -eq 'msvc') { Build-SelfInstaller }
 } finally { Pop-Location }
 
 # Compare every staged component against the MSI file table, including Qt plugins and runtime DLLs.

@@ -171,7 +171,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Package and verify MSI and portable ZIP
+      - name: Package and verify Windows downloads
         env:
           TOOLCHAIN: ${{ matrix.toolchain }}
         run: |
@@ -199,8 +199,18 @@ jobs:
           $created = (Get-Item $app).CreationTimeUtc
           Run-Checked $download '--smoke-test'
           if ((Get-Item $app).CreationTimeUtc -ne $created) { throw 'Second launch replaced the installation.' }
-          Run-Checked (Join-Path $target 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-          if (Test-Path -LiteralPath $app) { throw 'User uninstall left NestZip behind.' }
+          $record = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{B8A0B7C1-7C5D-4B3A-9E1F-2A3B4C5D6E7F}_is1'
+          $product = Get-ItemProperty -LiteralPath $record
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'NestZip.lnk'
+          $menus = 'HKCU:\Software\Classes\*\shell\7ZipContext', 'HKCU:\Software\Classes\Directory\shell\7ZipContext'
+          foreach ($item in @($shortcut) + $menus) { if (-not (Test-Path -LiteralPath $item)) { throw "Missing registration: $item" } }
+          if ($product.InstallLocation -ne $target -or $product.DisplayVersion -ne $env:RELEASE_VERSION) { throw 'Wrong uninstall record.' }
+          $extra = Join-Path $target 'unrelated.txt'
+          Set-Content -LiteralPath $extra -Value 'keep'
+          if ($product.QuietUninstallString -notmatch '^"([^"]+)" (.+)$') { throw 'Missing quiet uninstall command.' }
+          Run-Checked $Matches[1] $Matches[2]
+          foreach ($item in @($app,$record,$shortcut) + $menus) { if (Test-Path -LiteralPath $item) { throw "Uninstall left $item behind." } }
+          if ((Get-Content -LiteralPath $extra) -ne 'keep') { throw 'Uninstall changed unrelated data.' }
 
       - name: Install and uninstall the MSI on the isolated runner
         env:
