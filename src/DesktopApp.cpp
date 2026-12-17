@@ -158,11 +158,7 @@ int main(int argc, char** argv) {
 
     ArchiveController controller;
     ArchiveWindow mainWindow(controller), popup(controller, true);
-#ifdef Q_OS_MACOS
     QSystemTrayIcon tray(ArchiveIcon(true));
-#else
-    QSystemTrayIcon tray(app.windowIcon());
-#endif
     tray.setToolTip(QStringLiteral("NestZip · 单击显示或收起"));
     QMenu menu;
     auto* show = menu.addAction(QStringLiteral("打开主窗口"));

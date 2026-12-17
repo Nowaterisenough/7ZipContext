@@ -346,68 +346,46 @@ void ApplyArchiveTheme(QApplication& app) {
     app.setPalette(palette);
     app.setStyleSheet(app.styleSheet() + theme::WorkbenchStyleSheet(MagpieAccent()) + ShellStyle() + desktop::type::StyleSheet());
 }
-QIcon ArchiveIcon(bool menuBar) {
+QIcon ArchiveIcon(bool tray) {
+    QPainterPath z;
+    z.moveTo(8, 5);
+    z.lineTo(19.3, 5);
+    z.quadTo(20.6, 5, 19.65, 5.95);
+    z.lineTo(4.35, 18.05);
+    z.quadTo(3.4, 19, 4.7, 19);
+    z.lineTo(16, 19);
+
     QIcon icon;
     for (const int size : {16, 20, 24, 32, 40, 44, 48, 50, 64, 128, 150, 256, 1024}) {
-        if (menuBar && size > 64) break;
-        QPixmap image(size, size); image.fill(Qt::transparent);
-        QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
-        painter.scale(size / 64.0, size / 64.0);
-        painter.setPen(Qt::NoPen);
-        if (menuBar) {
-            painter.translate(32, 32);
-            painter.scale(1.23, 1.23);
-            painter.translate(-32, -32);
+        if (tray && size > 64) break;
+        // Supersample the small rings and diagonals at taskbar sizes.
+        const int pixels = size <= 256 ? size * 4 : size;
+        QImage image(pixels, pixels, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (tray) {
+            painter.scale(pixels / 24.0, pixels / 24.0);
         } else {
-            QLinearGradient tile(32, 0, 32, 64);
-            tile.setColorAt(0, QColor("#ffffff"));
-            tile.setColorAt(1, QColor("#eceef5"));
-            painter.setBrush(tile);
-            painter.drawRoundedRect(QRectF(0, 0, 64, 64), 14, 14);
+            painter.scale(pixels / 64.0, pixels / 64.0);
+            painter.setPen(QPen(QColor("#454851"), 3));
+            painter.setBrush(QColor("#f5f5f7"));
+            painter.drawRoundedRect(QRectF(1.5, 1.5, 61, 61), 14.5, 14.5);
+            painter.translate(8, 8);
+            painter.scale(2, 2);
         }
-
-        // The two ends of the folded N are related by a half turn.
-        QPainterPath end;
-        end.moveTo(10, 19);
-        end.quadTo(10, 16, 14, 16);
-        end.lineTo(24, 16);
-        end.lineTo(24, 44.5);
-        end.quadTo(24, 48.5, 20.5, 50.2);
-        end.lineTo(13.5, 53.7);
-        end.quadTo(10, 55.4, 10, 51.5);
-        end.closeSubpath();
-        QLinearGradient fold(10, 48, 24, 22);
-        fold.setColorAt(0, QColor("#343754"));
-        fold.setColorAt(1, QColor("#101127"));
-        painter.setBrush(menuBar ? QBrush(Qt::black) : QBrush(fold));
-        painter.drawPath(end);
-        painter.save();
-        painter.translate(64, 64);
-        painter.rotate(180);
-        painter.drawPath(end);
-        painter.restore();
-
-        QPainterPath ribbon;
-        ribbon.moveTo(10, 19);
-        ribbon.cubicTo(10, 16, 11.3, 14.5, 14, 13.2);
-        ribbon.lineTo(20.2, 10.2);
-        ribbon.quadTo(24.1, 8.3, 27, 12);
-        ribbon.lineTo(50.5, 42.3);
-        ribbon.quadTo(54, 46.8, 54, 45);
-        ribbon.cubicTo(54, 48, 52.7, 49.5, 50, 50.8);
-        ribbon.lineTo(43.8, 53.8);
-        ribbon.quadTo(39.9, 55.7, 37, 52);
-        ribbon.lineTo(13.5, 21.7);
-        ribbon.quadTo(10, 17.2, 10, 19);
-        QLinearGradient front(15, 12, 49, 52);
-        front.setColorAt(0, QColor("#899bff"));
-        front.setColorAt(0.5, QColor("#5c66ef"));
-        front.setColorAt(1, QColor("#5442cd"));
-        painter.setBrush(menuBar ? QBrush(Qt::black) : QBrush(front));
-        painter.drawPath(ribbon);
-        painter.end(); icon.addPixmap(image);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(tray ? "#8e8e93" : "#303238"), tray ? 1.7 : 2.2,
+                            Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawEllipse(QPointF(5.5, 5), 2.5, 2.5);
+        painter.drawEllipse(QPointF(18.5, 19), 2.5, 2.5);
+        painter.drawPath(z);
+        painter.end();
+        icon.addPixmap(QPixmap::fromImage(image.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)));
     }
-    icon.setIsMask(menuBar);
+#ifdef Q_OS_MACOS
+    icon.setIsMask(tray);
+#endif
     return icon;
 }
 

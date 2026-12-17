@@ -20,7 +20,7 @@ class SpeedChart;
 namespace desktop { class MagpieShell; class SegmentedTabBar; }
 
 void ApplyArchiveTheme(QApplication& app);
-QIcon ArchiveIcon(bool menuBar = false);
+QIcon ArchiveIcon(bool tray = false);
 
 class ArchiveWindow final : public QWidget {
     Q_OBJECT
