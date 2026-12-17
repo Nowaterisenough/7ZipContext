@@ -373,7 +373,8 @@ std::vector<std::vector<std::wstring>> GroupNamedArchiveParts(const std::vector<
     return groups;
 }
 
-static ArchivePlan InspectArchiveImpl(const std::wstring& path, const std::vector<std::wstring>* relatedFiles = nullptr) {
+static ArchivePlan InspectArchiveImpl(const std::wstring& path, const std::vector<std::wstring>* relatedFiles = nullptr,
+                                      bool probeUnknown = false) {
     ArchivePlan plan;
     std::error_code ec;
     const auto absolute = fs::absolute(path, ec).lexically_normal();
@@ -500,6 +501,7 @@ static ArchivePlan InspectArchiveImpl(const std::wstring& path, const std::vecto
         const auto ext = Lower(fs::path(plan.firstVolume).extension().wstring());
         if (ext == L".tar") plan.format = L"tar";
         else if (ext == L".exe") plan.format = L"sfx";
+        else if (probeUnknown && !plan.split) { plan.format = L"probe"; return plan; }
         else { plan.error = L"未识别到支持的压缩包文件头"; return plan; }
     }
     if (kind == Kind::NamedPart || kind == Kind::Numeric) {
@@ -550,8 +552,8 @@ ArchivePlan InspectArchive(const std::wstring& path) {
     }
 }
 
-ArchivePlan InspectArchiveFiles(const std::wstring& path, const std::vector<std::wstring>& relatedFiles) {
-    try { return InspectArchiveImpl(path, &relatedFiles); }
+ArchivePlan InspectArchiveFiles(const std::wstring& path, const std::vector<std::wstring>& relatedFiles, bool probeUnknown) {
+    try { return InspectArchiveImpl(path, &relatedFiles, probeUnknown); }
     catch (const std::exception&) {
         ArchivePlan plan; plan.input = plan.firstVolume = path;
         plan.error = L"无法访问内层压缩包或分卷"; return plan;

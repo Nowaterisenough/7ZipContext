@@ -32,7 +32,8 @@ struct NumericArchivePart {
 std::optional<NumericArchivePart> ParseNumericArchivePart(const std::wstring& filename);
 
 ArchivePlan InspectArchive(const std::wstring& path);
-ArchivePlan InspectArchiveFiles(const std::wstring& path, const std::vector<std::wstring>& relatedFiles);
+ArchivePlan InspectArchiveFiles(const std::wstring& path, const std::vector<std::wstring>& relatedFiles,
+                                bool probeUnknown = false);
 // Partition partN candidates before choosing an entry volume, including across nested directories.
 std::vector<std::vector<std::wstring>> GroupNamedArchiveParts(const std::vector<std::wstring>& paths);
 std::vector<std::vector<std::wstring>> GroupNumericArchiveParts(const std::vector<std::wstring>& paths);

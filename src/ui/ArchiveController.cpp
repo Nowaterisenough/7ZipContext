@@ -652,10 +652,17 @@ bool ArchiveController::start(Operation operation, int selected) {
                     const auto index = queue.front(); queue.pop_front();
                     if (operation == Operation::Correct && index != static_cast<size_t>(selected)) continue;
                     if (jobs[index].consumed) continue;
-                    if (delayed && QFileInfo(Q(jobs[index].plan.input)).isFile()) {
-                        std::vector<std::wstring> context; for (const auto& file : relatedFiles) context.push_back(file.toStdWString());
-                        jobs[index].plan = InspectArchiveFiles(jobs[index].plan.input, context);
-                        if (jobs[index].plan.awaitingVolume) jobs[index].plan.error = L"ZIP 分卷缺少主目录所在卷，请一并添加尾卷";
+                    if (delayed) {
+                        auto& pendingPlan = jobs[index].plan;
+                        const QFileInfo input(Q(pendingPlan.input));
+                        if (!input.isFile() || input.isSymLink()) {
+                            pendingPlan.error = L"无法安全读取压缩包或分卷";
+                        } else {
+                            std::vector<std::wstring> context;
+                            for (const auto& file : relatedFiles) context.push_back(file.toStdWString());
+                            pendingPlan = InspectArchiveFiles(pendingPlan.input, context, jobs[index].depth > 1);
+                            if (pendingPlan.awaitingVolume) pendingPlan.error = L"ZIP 分卷缺少主目录所在卷，请一并添加尾卷";
+                        }
                     }
                     const auto job = jobs[index]; const auto& plan = job.plan;
                     attachParts(plan, index, outputs[job.root].path);
@@ -761,7 +768,7 @@ bool ArchiveController::start(Operation operation, int selected) {
                                             rebuildCandidates = true;
                                         }
                                     }
-                                    const auto found = FindNestedArchives(written, progress, relatedFiles, true, nullptr, sortMedia ? &output.detected : nullptr);
+                                    const auto found = FindNestedArchives(written, progress, relatedFiles, nested, nullptr, sortMedia ? &output.detected : nullptr);
                                     relatedFiles.append(written);
                                     result.videos.append(found.videos);
                                     result.images.append(found.images);
@@ -796,7 +803,7 @@ bool ArchiveController::start(Operation operation, int selected) {
                         if (!resolved.source.isEmpty()) task.detail += QStringLiteral(" · %1命中").arg(resolved.source);
                     } else if (plan.error.empty()) {
                         task.detail = resolved.error;
-                        if (plan.probePdf && resolved.state == ArchivePasswordResult::State::Invalid) {
+                        if (plan.probePdf && resolved.state == ArchivePasswordResult::State::NotArchive) {
                             QFile file(Q(plan.input));
                             if (file.open(QIODevice::ReadOnly) && file.read(5) == "%PDF-") {
                                 task.success = true; jobs[index].keepAuxiliary = true; task.output = job.parentOutput;

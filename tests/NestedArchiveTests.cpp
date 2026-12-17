@@ -238,6 +238,76 @@ private slots:
         QVERIFY(!QFileInfo::exists(temp.filePath("output/outer/parts")));
         for (const auto& path : parts) QVERIFY(QFileInfo::exists(path));
     }
+    void probesEveryLayerBeforeCollectingMedia_data() {
+        QTest::addColumn<bool>("organize");
+        QTest::addColumn<bool>("unlock");
+        QTest::addColumn<QString>("filename");
+        QTest::newRow("preserve-layout") << false << true << QString("trailer.mp4");
+        QTest::newRow("organize-media") << true << true << QString("trailer.mp4");
+        QTest::newRow("locked-image") << true << false << QString("trailer.mp4");
+        QTest::newRow("archive-extension") << true << true << QString("trailer.zip");
+        QTest::newRow("unknown-extension") << true << true << QString("trailer.data");
+    }
+    void probesEveryLayerBeforeCollectingMedia() {
+        QFETCH(bool, organize); QFETCH(bool, unlock); QFETCH(QString, filename);
+        QTemporaryDir temp;
+        const auto image = QByteArray::fromHex("ffd8ffe000104a464946") + "final image";
+        const auto video = QByteArray::fromHex("000000186674797069736f6d") + "final video";
+        const auto photo = temp.filePath("photo.jpg"), movie = temp.filePath("movie.mp4");
+        QVERIFY(Write(photo, image)); QVERIFY(Write(movie, video));
+        QVERIFY(Pack({photo, movie}, temp.filePath("payload.7z"), "inner-secret"));
+        // Keep the real archive headers beyond the fast 64 KiB signature search.
+        const auto cover = temp.filePath("cover.jpg"), trailer = temp.filePath(filename);
+        const auto hidden = image + QByteArray(128 * 1024, 'a') + Read(temp.filePath("payload.7z"));
+        QVERIFY(Write(cover, hidden));
+        QVERIFY(Pack({cover}, temp.filePath("middle.7z")));
+        QVERIFY(Write(trailer, video + QByteArray(128 * 1024, 'b') + Read(temp.filePath("middle.7z"))));
+        QVERIFY(Pack({trailer}, temp.filePath("outer.7z")));
+        ArchiveController controller(nullptr, temp.filePath("passwords.dat"));
+        controller.autoNested = true; controller.organizeMedia = organize; controller.autoPasswords = false;
+        controller.extractDestination = temp.filePath("output");
+        controller.addPaths({temp.filePath("outer.7z")}, false);
+        if (unlock) controller.extractPassword = "inner-secret";
+        QVERIFY(controller.start(ArchiveController::Operation::Extract));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 20000);
+        QCOMPARE(controller.tasks.size(), 3);
+        QCOMPARE(controller.tasks.last().success, unlock);
+        QCOMPARE(controller.cleanedIntermediateFiles, unlock ? 2 : 0);
+        QCOMPARE(controller.videoFiles.size(), unlock ? 1 : 0);
+        QCOMPARE(controller.imageFiles.size(), unlock ? 1 : 0);
+        if (unlock) {
+            QCOMPARE(Read(controller.imageFiles.first()), image);
+            QCOMPARE(Read(controller.videoFiles.first()), video);
+        } else {
+            QCOMPARE(Read(temp.filePath("output/outer/trailer.mp4")), Read(trailer));
+            QCOMPARE(Read(temp.filePath("output/outer/trailer/cover.jpg")), hidden);
+        }
+    }
+    void truncatedEmbeddedArchiveFails_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QByteArray>("prefix");
+        QTest::newRow("image") << QString("cover.png") << QByteArray::fromHex("89504e470d0a1a0a");
+        QTest::newRow("document") << QString("cover.pdf") << QByteArray("%PDF-1.7\n");
+    }
+    void truncatedEmbeddedArchiveFails() {
+        QFETCH(QString, name); QFETCH(QByteArray, prefix);
+        QTemporaryDir temp;
+        QVERIFY(Write(temp.filePath("clip.mp4"), QByteArray(4096, 'v')));
+        QVERIFY(Pack({temp.filePath("clip.mp4")}, temp.filePath("inner.7z")));
+        const auto damaged = prefix + QByteArray(128 * 1024, 'x') + Read(temp.filePath("inner.7z")).left(64);
+        QVERIFY(Write(temp.filePath(name), damaged));
+        QVERIFY(Pack({temp.filePath(name), temp.filePath("clip.mp4")}, temp.filePath("outer.7z")));
+        ArchiveController controller(nullptr, temp.filePath("passwords.dat"));
+        controller.organizeMedia = true;
+        controller.extractDestination = temp.filePath("output");
+        controller.addPaths({temp.filePath("outer.7z")}, false);
+        QVERIFY(controller.start(ArchiveController::Operation::Extract));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 20000);
+        QCOMPARE(controller.tasks.size(), 2);
+        QVERIFY(!controller.tasks.last().success);
+        QVERIFY(controller.imageFiles.isEmpty());
+        QCOMPARE(Read(temp.filePath("output/outer/" + name)), damaged);
+    }
     void extractedPdfIsProbedBeforeAuxiliaryClassification_data() {
         QTest::addColumn<int>("kind");
         QTest::newRow("embedded-7z") << 0; QTest::newRow("plain-pdf") << 1; QTest::newRow("unknown-binary") << 2;

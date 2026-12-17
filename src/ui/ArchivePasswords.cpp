@@ -66,6 +66,7 @@ ArchivePasswordResult ResolveArchivePassword(SevenZipCore& core, const ArchivePl
     const bool opened = core.OpenArchive(plan, L"", progress);
     if (!alive()) return cancelled();
     if (!opened && !core.NeedsPassword()) {
+        if (core.UnrecognizedFormat()) result.state = ArchivePasswordResult::State::NotArchive;
         return invalid();
     }
     if (opened && !core.NeedsPassword()) { result.state = ArchivePasswordResult::State::Ready; return result; }

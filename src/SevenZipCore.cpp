@@ -973,25 +973,40 @@ bool SevenZipCore::OpenArchive(const ArchivePlan& plan, const std::wstring& pass
         if (!detected || format.classId != *detected) candidates.push_back(format.classId);
     }
     bool requestedPassword = false;
+    bool allDeclined = true;
     std::wstring missingVolume;
     for (const auto& id : candidates) {
         auto archive = CreateInArchive(id);
-        if (!archive) continue;
-        m_inStream->Seek(0, STREAM_SEEK_SET, nullptr);
+        if (!archive) { allDeclined = false; continue; }
+        if (m_inStream->Seek(0, STREAM_SEEK_SET, nullptr) != S_OK) {
+            archive->Release();
+            CloseArchive();
+            m_error = L"无法读取压缩包";
+            return false;
+        }
         auto callback = new COpenCallback(plan.firstVolume, password, progress, plan.volumes, plan.volumeName, plan.volumeAliases);
         UInt64 maxCheck = 1 << 22;
         HRESULT result = archive->Open(m_inStream, &maxCheck, callback);
+        if (result != S_FALSE || !callback->missingVolumeName.empty()) allDeclined = false;
         requestedPassword = requestedPassword || callback->passwordRequested;
         if (result == S_OK || !detected || id == *detected) missingVolume = callback->missingVolumeName;
         callback->Release();
-        // S_FALSE means the handler did not recognize this archive.
         if (result == S_OK) { m_archive = archive; break; }
+        // S_FALSE also covers a recognized header with truncated archive data.
+        if (allDeclined) {
+            PROPVARIANT flags{};
+            archive->GetArchiveProperty(kpidErrorFlags, &flags);
+            if (flags.vt == VT_UI4 && flags.ulVal && !(flags.ulVal & kpv_ErrorFlags_IsNotArc))
+                allDeclined = false;
+            PropVariantClear(&flags);
+        }
         archive->Close();
         archive->Release();
         if (result == E_ABORT) { CloseArchive(); m_error = L"已取消"; return false; }
     }
     if (!m_archive) {
         CloseArchive();
+        m_unrecognizedFormat = allDeclined && !requestedPassword;
         m_needsPassword = requestedPassword && missingVolume.empty();
         m_error = !missingVolume.empty() ? L"缺少或无法读取分卷：" + missingVolume
             : requestedPassword ? L"无法打开加密文件头，请检查密码" : L"无法打开：文件损坏、分卷不完整或格式不支持";
@@ -1050,6 +1065,7 @@ void SevenZipCore::CloseArchive() {
     }
     m_currentPath.clear();
     m_needsPassword = false;
+    m_unrecognizedFormat = false;
     m_passwordIndependentFailure = false;
 }
 

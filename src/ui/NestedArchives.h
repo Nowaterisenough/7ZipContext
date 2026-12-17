@@ -24,6 +24,6 @@ struct NestedArchiveScan {
 };
 
 // Inspect only files written by the current extraction, never unrelated destination files.
-NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback progress = {}, const QStringList& relatedFiles = {}, bool probePdfs = false,
+NestedArchiveScan FindNestedArchives(const QStringList& files, ProgressCallback progress = {}, const QStringList& relatedFiles = {}, bool probeContents = true,
                                      ScanCache* cache = nullptr, QHash<QString, MediaType>* detected = nullptr);
 QString ArchiveVolumeGroup(const QString& filename);

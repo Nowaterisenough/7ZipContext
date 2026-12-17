@@ -10,7 +10,7 @@ struct PasswordCandidate {
 };
 QList<PasswordList> ReadPasswordNotes(const QStringList& files);
 struct ArchivePasswordResult {
-    enum class State { Ready, NoMatch, Invalid, Cancelled } state = State::Invalid;
+    enum class State { Ready, NoMatch, Invalid, NotArchive, Cancelled } state = State::Invalid;
     QString password, source, error;
     bool verified = false;
     int attempts = 0;
